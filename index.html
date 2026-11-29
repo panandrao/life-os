@@ -211,9 +211,9 @@ table.h7 td{padding:5px 8px 5px 0; border-top:1px solid var(--line)}
 /* ============ RaoOS design v2 — brand layer ============ */
 :root{
   --bg:#EEF1F7; --surface:#FFFFFF; --surface2:#E9EDF5; --ink:#17224D; --muted:#5B6683;
-  --line:#DDE3F0; --accent:#0B8377; --accent-soft:#DCF1EE; --on-accent:#FFFFFF;
-  --accent2:#2F6BEB; --accent3:#8B96F0;
-  --amber:#B45309; --amber-soft:#F7ECDD; --good:#2E8B57; --bad:#B03A2E;
+  --line:#DDE3F0; --accent:#087568; --accent-soft:#DCF1EE; --on-accent:#FFFFFF;
+  --accent2:#2F6BEB; --accent3:#8B96F0; --spark3:#4F5BCB; --field:#8892AD;
+  --amber:#A04A08; --amber-soft:#F7ECDD; --good:#24724A; --bad:#B03A2E;
   --hero1:#17224D; --hero2:#22347C;
   --shadow:0 1px 2px rgba(23,34,77,.05), 0 8px 28px rgba(23,34,77,.07);
   --radius:18px;
@@ -222,7 +222,7 @@ table.h7 td{padding:5px 8px 5px 0; border-top:1px solid var(--line)}
   :root{
     --bg:#0A0F1F; --surface:#131A2C; --surface2:#1C2438; --ink:#E8EBF5; --muted:#96A1BE;
     --line:#25304A; --accent:#31C4B4; --accent-soft:#102B31; --on-accent:#04211D;
-    --accent2:#6E97F5; --accent3:#9BA6F5;
+    --accent2:#6E97F5; --accent3:#9BA6F5; --spark3:#9BA6F5; --field:#5A6890;
     --amber:#E2A45C; --amber-soft:#312616; --good:#5CB380; --bad:#D9705F;
     --hero1:#1A2340; --hero2:#253465;
     --shadow:0 1px 2px rgba(0,0,0,.35), 0 10px 30px rgba(0,0,0,.3);
@@ -383,6 +383,31 @@ details.fold[open] > summary h2::after{content:'▴'}
 .analysis .blk h4 .rng{color:var(--muted); font-size:10.5px; margin-left:auto; letter-spacing:0}
 .analysis .body{font-family:'IBM Plex Serif',Georgia,serif; font-size:14.5px; line-height:1.6}
 .analysis .body strong{font-family:'IBM Plex Sans',sans-serif}
+
+/* ============ Accessibility pass ============
+   Contrast: light-theme accent, good, amber and sparkline colours darkened to reach 4.5:1 (3:1 for strokes) on the
+   surfaces they sit on; field borders now 3:1 so inputs are identifiable; placeholders 4.5:1. */
+html{scroll-padding-bottom:120px}   /* a focused control is never left under the floating dock */
+input,select,textarea{font-size:16px; border-color:var(--field)}   /* 16px also stops iOS zooming the page on focus */
+input[type=checkbox],input[type=radio]{border-color:initial}
+::placeholder{color:var(--muted); opacity:1}
+.hero input::placeholder,.hero textarea::placeholder{color:#667290}
+.btn,#fab{background:linear-gradient(135deg,#087568,#2F6BEB)}
+.btn.ghost{background:var(--surface2)}
+.chip{font-size:12px}
+table.h7 th,.analysis .blk h4 .rng{font-size:12px}
+.hero .kick,.nextup .lbl,.agenda .now{font-size:12px}
+.mtile .lab{font-size:12px}
+.mtile .sub{font-size:12.5px}
+@media(max-width:899px){ nav#nav button{font-size:12px} }
+.task .edit-btn,.task .star-btn{opacity:1}
+@media(hover:hover){ .task .edit-btn{opacity:0} .task:hover .edit-btn,.task .edit-btn:focus-visible{opacity:1} }
+.task .box{cursor:pointer}
+.goal .head:focus-visible{outline:2px solid var(--accent2); outline-offset:2px; border-radius:6px}
+#modal{position:relative}
+#modal .modal-x{position:absolute; top:8px; right:8px; width:40px; height:40px; border-radius:50%; display:grid; place-items:center; font-size:24px; line-height:1; color:var(--muted)}
+#modal .modal-x:hover,#modal .modal-x:focus-visible{background:var(--surface2); color:var(--ink)}
+#modal h3{padding-right:40px}
 </style>
 </head>
 <body>
@@ -404,7 +429,7 @@ details.fold[open] > summary h2::after{content:'▴'}
   <button id="fab" aria-label="Voice capture" title="Voice capture">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 15a4 4 0 0 0 4-4V6a4 4 0 1 0-8 0v5a4 4 0 0 0 4 4z"/><path d="M19 11a7 7 0 0 1-14 0M12 18v3M9 21h6"/></svg>
   </button>
-  <nav id="nav">
+  <nav id="nav" aria-label="Main">
     <div class="brand"><img src="wordmark.png" alt="RaoOS" style="width:130px; display:block; background:#fff; padding:6px 9px; border-radius:9px"></div>
   </nav>
   <div class="wrap">
@@ -530,7 +555,7 @@ function buildNav(){
 }
 function setTab(id){
   S.view=id; S.projDetail=null;
-  document.querySelectorAll('#nav button[data-tab]').forEach(b=>b.classList.toggle('on', b.dataset.tab===id));
+  document.querySelectorAll('#nav button[data-tab]').forEach(b=>{ const on=b.dataset.tab===id; b.classList.toggle('on', on); if(on) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current'); });
   $('#hdr-title').textContent = TABS.find(t=>t[0]===id)?.[1] || 'Today';
   render();
 }
@@ -554,8 +579,6 @@ const STAR_SVG='<svg viewBox="0 0 24 24"><path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.3 
 function taskRow(t, showProj=true){
   const div=document.createElement('div');
   div.className='task tappable'+(t.status==='done'?' done':'')+(t.starred?' starred':'');
-  div.setAttribute('role','button'); div.tabIndex=0;
-  div.setAttribute('aria-label','Toggle done: '+t.title);
   const over = t.due_date && t.due_date < todayStr() && t.status!=='done';
   const proj = t.project_id ? projById(t.project_id) : null;
   const meta=[];
@@ -564,7 +587,7 @@ function taskRow(t, showProj=true){
   if(t.scheduled_for && t.scheduled_for!==t.due_date && t.scheduled_for>todayStr() && t.status!=='done') meta.push('<span class="small muted">planned '+fmtD(t.scheduled_for)+'</span>');
   if(t.due_date) meta.push('<span class="small '+(over?'overdue':'muted')+'">'+(over?'overdue · ':'due ')+fmtD(t.due_date)+'</span>');
   if(t.source && t.source!=='manual') meta.push('<span class="chip">'+esc(t.source)+'</span>');
-  div.innerHTML = '<span class="box" aria-hidden="true">✓</span><div class="t"><div>'+esc(t.title)+'</div>'+
+  div.innerHTML = '<button type="button" class="box" role="checkbox" aria-checked="'+(t.status==='done'?'true':'false')+'" aria-label="'+esc(t.title)+'">✓</button><div class="t"><div>'+esc(t.title)+'</div>'+
     (meta.length?'<div class="meta">'+meta.join('')+'</div>':'')+
     (t.notes?'<button class="notes-toggle" aria-expanded="false"></button><div class="notes-body small muted" hidden>'+esc(t.notes)+'</div>':'')+'</div>'+
     '<button class="star-btn'+(t.starred?' on':'')+'" aria-pressed="'+(t.starred?'true':'false')+'" aria-label="Star: put at top of today" title="'+(t.starred?'Unstar':'Star — top of the list')+'">'+STAR_SVG+'</button>'+
@@ -608,12 +631,13 @@ function taskRow(t, showProj=true){
   div.addEventListener('touchend', cancelPress, {passive:true});
   div.addEventListener('touchmove', cancelPress, {passive:true});
   div.addEventListener('touchcancel', cancelPress, {passive:true});
+  const boxEl=div.querySelector('.box');
   let busy=false;
   const toggle = async ()=>{
     if(busy) return; busy=true;
     const done = t.status!=='done';
     t.status = done?'done':'todo';
-    div.classList.toggle('done', done);
+    div.classList.toggle('done', done); boxEl.setAttribute('aria-checked', done?'true':'false');
     try{
       await q(sb.from('tasks').update({status:t.status, completed_at: done?new Date().toISOString():null, updated_at:new Date().toISOString()}).eq('id',t.id),'Update task');
       if(done){ S.tasksOpen = S.tasksOpen.filter(x=>x.id!==t.id); toast('Done ✓ — tap again to undo'); }
@@ -621,12 +645,12 @@ function taskRow(t, showProj=true){
       if(S.syncCounts) S.syncCounts();   // counters update in place; the list itself is left alone so you can still undo
     }catch(e){
       t.status = done?'todo':'done';
-      div.classList.toggle('done', t.status==='done');
+      div.classList.toggle('done', t.status==='done'); boxEl.setAttribute('aria-checked', t.status==='done'?'true':'false');
     }
     busy=false;
   };
+  // Mouse and touch can tap anywhere on the row; keyboard and screen-reader users use the checkbox button (its click bubbles here).
   div.onclick = (e)=>{ if(longPressed){ longPressed=false; return; } toggle(); };
-  div.addEventListener('keydown', e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); toggle(); } });
   return div;
 }
 function editTaskModal(t){
@@ -1194,7 +1218,7 @@ async function vGoals(m){
   const ob=document.createElement('div'); ob.className='card';
   if(!onboarded){
     ob.innerHTML='<h2>Onboarding</h2><div class="serif" style="margin-bottom:10px">Tell me about your goals and aspirations — I\'ll use this to shape your daily briefs, coaching, and priorities. Claude reviews your answers and refines your goals overnight.</div>'+
-      ONB_QS.map(([k,qtext])=>'<div class="onb-q"><div class="q">'+esc(qtext)+'</div><textarea id="onb-'+k+'"></textarea></div>').join('')+
+      ONB_QS.map(([k,qtext])=>'<div class="onb-q"><label class="q" for="onb-'+k+'" style="display:block">'+esc(qtext)+'</label><textarea id="onb-'+k+'"></textarea></div>').join('')+
       '<button class="btn" id="onb-go" style="width:100%">Save my goals</button>';
     m.appendChild(ob);
     $('#onb-go').onclick=async ()=>{
@@ -1232,14 +1256,18 @@ async function vGoals(m){
     for(const g of gs){
       const a=areaById(g.area_id);
       const d=document.createElement('div'); d.className='goal';
-      d.innerHTML='<div class="head"><span class="chip" style="background:'+esc(a?.color||'#888')+'22; color:'+esc(a?.color||'inherit')+'">'+esc(a?.name||'')+'</span>'+
+      d.innerHTML='<div class="head"><span class="chip" style="background:'+esc(a?.color||'#888')+'22; color:var(--ink); border-left:3px solid '+esc(a?.color||'#888')+'">'+esc(a?.name||'')+'</span>'+
         '<span style="flex:1">'+esc(g.title)+(g.status==='achieved'?' <span class="chip accent">achieved</span>':'')+'</span><span class="chip">'+esc(g.horizon)+'</span></div>'+
         '<div class="edit"><label class="small muted">Title</label><input class="g-title" value="'+esc(g.title)+'">'+
         '<label class="small muted" style="display:block; margin-top:8px">Progress note</label><textarea class="g-note" style="min-height:56px">'+esc(g.progress_note||'')+'</textarea>'+
         '<div class="row" style="margin-top:8px"><select class="g-horizon" style="width:auto">'+['yearly','quarterly','monthly','ongoing'].map(h=>'<option'+(g.horizon===h?' selected':'')+'>'+h+'</option>').join('')+'</select>'+
         '<select class="g-status" style="width:auto">'+['active','achieved','paused','dropped'].map(s=>'<option'+(g.status===s?' selected':'')+'>'+s+'</option>').join('')+'</select>'+
         '<button class="btn small" style="margin-left:auto">Save</button></div></div>';
-      d.querySelector('.head').onclick=()=>d.classList.toggle('open');
+      const gh=d.querySelector('.head');
+      gh.setAttribute('role','button'); gh.tabIndex=0; gh.setAttribute('aria-expanded','false');
+      const gtoggle=()=>{ const on=d.classList.toggle('open'); gh.setAttribute('aria-expanded', on?'true':'false'); };
+      gh.onclick=gtoggle;
+      gh.addEventListener('keydown', e=>{ if(e.target===gh && (e.key==='Enter'||e.key===' ')){ e.preventDefault(); gtoggle(); } });
       d.querySelector('.btn').onclick=async ()=>{
         const upd={title:d.querySelector('.g-title').value.trim(), progress_note:d.querySelector('.g-note').value.trim(), horizon:d.querySelector('.g-horizon').value, status:d.querySelector('.g-status').value, updated_at:new Date().toISOString()};
         await q(sb.from('goals').update(upd).eq('id',g.id),'Save goal'); toast('Goal saved'); render();
@@ -1306,7 +1334,7 @@ const TILE_GROUPS=[
   ['Markers',['hrv_watch','resting_hr_watch','resp_rate_watch','spo2','wrist_temp','readiness','weight']],
 ];
 const TABLE_ORDER=['sleep_hours_watch','deep_sleep_watch','rem_sleep_watch','core_sleep_watch','sleep_efficiency_watch','hrv_watch','resting_hr_watch','spo2','resp_rate_watch','wrist_temp','breathing_disturb','cardio_recovery','walking_hr','sleep_hours','sleep_score','readiness','hrv','resting_hr','resp_rate','deep_sleep','rem_sleep','sleep_efficiency','steps','flights','daylight_min','activity_score','active_cal','active_energy','exercise_min','stand_hours','vo2_max','workout','weight'];
-const SPARK_COLORS=['var(--accent)','var(--accent2)','var(--accent3)'];
+const SPARK_COLORS=['var(--accent)','var(--accent2)','var(--spark3)'];
 // vals is one entry per calendar day; null = no reading. Gaps stay gaps (the line breaks) instead of being closed up.
 function sparkline(vals,color){
   const have=vals.filter(v=>v!=null);
@@ -1748,7 +1776,8 @@ async function vExercise(m){
         const cat=s.cat||wCat(s.plan);
         const future=date>today, isToday=date===today;
         const row=document.createElement('div');
-        row.setAttribute('role','button'); row.tabIndex=0;
+        row.setAttribute('role','checkbox'); row.tabIndex=0;
+        row.setAttribute('aria-label',(s.day||'')+': '+(s.plan||''));
         if(future) row.style.opacity='.45';
         row.innerHTML='<span class="box" aria-hidden="true">✓</span><div class="t"><div>'+esc(s.plan||'')+'</div>'+
           '<div class="meta"><span class="small muted">'+esc(s.day||'')+' · '+fmtD(date)+'</span>'+
@@ -1762,7 +1791,7 @@ async function vExercise(m){
         const paint=()=>{
           const {manual,watch}=stateOf(); const done=!!manual||!!watch;
           row.className='task tappable planrow'+(done?' done':'');
-          row.setAttribute('aria-label',(done?'Done: ':'Mark done: ')+(s.plan||''));
+          row.setAttribute('aria-checked', done?'true':'false');
           row.querySelector('.pr-st').innerHTML = watch ? '<span class="chip">from your watch · '+esc(watch.details?.type||'Workout')+' '+Math.round(watch.value)+' min</span>'
             : manual ? '<span class="chip">logged '+Math.round(manual.value)+' min</span>' : '';
         };
@@ -1949,20 +1978,23 @@ async function vReflect(m){
 
   const c2=document.createElement('div'); c2.className='card';
   c2.innerHTML='<h2>One-minute breather</h2><div class="small muted">Box breathing — in 4, hold 4, out 4, hold 4.</div>'+
-    '<div id="breath-circle">Start</div><button class="btn ghost small" id="br-go" style="display:block; margin:0 auto">Begin</button>';
+    '<div id="breath-circle" role="status" aria-live="polite">Start</div><button class="btn ghost small" id="br-go" style="display:block; margin:0 auto">Begin</button>';
   m.appendChild(c2);
   let breathing=false;
   $('#br-go').onclick=async ()=>{
-    if(breathing) return; breathing=true;
+    const btn=$('#br-go');
+    if(breathing){ breathing=false; return; }   // second tap = Stop
+    breathing=true; btn.textContent='Stop';
     const c=$('#breath-circle'); const phases=[['Breathe in',1.35],['Hold',1.35],['Breathe out',1],['Hold',1]];
-    for(let cycle=0; cycle<4 && breathing; cycle++){
+    let finished=true;
+    outer: for(let cycle=0; cycle<4; cycle++){
       for(const [label,scale] of phases){
-        if(!document.getElementById('breath-circle')) { breathing=false; return; }
+        if(!breathing || !document.getElementById('breath-circle')){ finished=false; break outer; }
         c.textContent=label; c.style.transform='scale('+scale+')';
         await new Promise(r=>setTimeout(r,4000));
       }
     }
-    if(document.getElementById('breath-circle')){ c.textContent='Done ✓'; c.style.transform='scale(1)'; }
+    if(document.getElementById('breath-circle')){ c.textContent=finished?'Done ✓':'Stopped'; c.style.transform='scale(1)'; btn.textContent='Begin'; }
     breathing=false;
   };
 
@@ -2134,7 +2166,45 @@ async function vCoach(m){
 }
 
 // ------- modal & settings -------
-function openModal(html){ $('#modal').innerHTML=html; $('#modal-bg').classList.add('on'); }
+// ------- dialog + field labelling -------
+let modalOpener=null;
+const FIELD_NAMES={'cap-proj':'Project','cap-due':'Plan for','fd-meal':'Meal','wo-proj':'Project','pt-due':'Due by','np-area':'Area','g-horizon':'Goal horizon','g-status':'Goal status','g-title':'Goal title','g-note':'Progress note','ng-area':'Area','ng-title':'New goal'};
+function labelFields(root){
+  if(!root) return;
+  root.querySelectorAll('label:not([for])').forEach(l=>{ const n=l.nextElementSibling; if(n && /^(INPUT|SELECT|TEXTAREA)$/.test(n.tagName) && n.id) l.htmlFor=n.id; });
+  root.querySelectorAll('input,select,textarea').forEach(el=>{
+    if(el.type==='hidden' || el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || (el.labels && el.labels.length)) return;
+    const byClass=(el.className&&typeof el.className==='string') ? el.className.split(/\s+/).map(c=>FIELD_NAMES[c]).find(Boolean) : null;
+    const name=FIELD_NAMES[el.id] || byClass || el.getAttribute('placeholder') || el.title;
+    if(name) el.setAttribute('aria-label', String(name).replace(/[….]+$/,''));
+  });
+}
+{ let queued=false;
+  new MutationObserver(()=>{ if(queued) return; queued=true; requestAnimationFrame(()=>{ queued=false; labelFields($('#main')); }); })
+    .observe($('#main'), {childList:true, subtree:true}); }
+function openModal(html){
+  const mb=$('#modal-bg'), md_=$('#modal');
+  if(!mb.classList.contains('on')) modalOpener=document.activeElement;
+  md_.innerHTML=html;
+  md_.setAttribute('role','dialog'); md_.setAttribute('aria-modal','true'); md_.tabIndex=-1;
+  const h=md_.querySelector('h3'); if(h){ h.id='modal-title'; md_.setAttribute('aria-labelledby','modal-title'); } else md_.removeAttribute('aria-labelledby');
+  const x=document.createElement('button'); x.type='button'; x.className='modal-x'; x.setAttribute('aria-label','Close'); x.textContent='×'; x.onclick=()=>closeModal();
+  md_.prepend(x);
+  labelFields(md_);
+  mb.classList.add('on');
+  $('#shell').inert=true;   // everything behind the dialog is unreachable by keyboard and screen reader
+  const first=md_.querySelector('input,textarea,select,button:not(.modal-x)'); (first||md_).focus({preventScroll:true});
+}
+document.addEventListener('keydown', e=>{
+  if(!$('#modal-bg').classList.contains('on')) return;
+  if(e.key==='Escape'){ e.preventDefault(); closeModal(); return; }
+  if(e.key!=='Tab') return;
+  const f=[...$('#modal').querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')].filter(el=>el.offsetParent!==null);
+  if(!f.length){ e.preventDefault(); return; }
+  const a=document.activeElement, i=f.indexOf(a);
+  if(e.shiftKey && (i<=0)){ e.preventDefault(); f[f.length-1].focus(); }
+  else if(!e.shiftKey && (i===f.length-1 || i<0)){ e.preventDefault(); f[0].focus(); }
+});
 function closeModal(){
   // A live transcript is only let go after a confirmed save: every way out of the voice modal goes through saveLive().
   if(liveLog.some(l=>l.who==='me')){ saveLive(); return; }
@@ -2143,6 +2213,9 @@ function closeModal(){
   stopVoice();
   liveCleanup();
   $('#modal-bg').classList.remove('on');
+  $('#shell').inert=false;
+  const op=modalOpener; modalOpener=null;
+  if(op && document.contains(op) && op.focus) op.focus({preventScroll:true});   // focus returns to what opened the dialog
 }
 
 // ------- voice capture -------
