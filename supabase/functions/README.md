@@ -12,7 +12,7 @@ Supabase login, as noted below).
 | `sb-index-sync` | Second Brain index | No: token is stored as a hash in the database |
 | `push-send` | Web push notifications | No: keys come from function secrets |
 | `voice-session` | Voice capture session | No: keys come from function secrets |
-| `vapid-gen` | One-off VAPID key generator | **Placeholder**: trigger key |
+| `vapid-gen` | Retired stub (was a one-off VAPID key generator) | No |
 | `app` | Retired stub | No |
 
 ## Health ingest
@@ -103,9 +103,7 @@ supabase functions deploy ai-work-sync --no-verify-jwt --project-ref nfetfnkbsul
 
 ## Other functions
 
-Behavior below is read from the deployed source. `vapid-gen` is the only function still committed with a
-placeholder (its trigger key), because it is a one-off utility; the real value lives only in the deployed
-function, so it is documentation until that is moved to a secret or the function is retired.
+Behavior below is read from the deployed source. No function in this repo carries a key or a placeholder.
 
 - **`push-send`**. Sends Web Push notifications to every row of `push_subscriptions` and
   deletes subscriptions that answer 404 or 410. Called with `?key=` and a `mode`: `brief` (only if today's
@@ -116,9 +114,10 @@ function, so it is documentation until that is moved to a secret or the function
   owner, then asks OpenAI's Realtime API for a short-lived client secret and returns it, so the OpenAI key
   never reaches the browser. The prompt makes the voice assistant a recorder only: it acknowledges, asks at
   most one question and gives no advice. CORS is limited to the GitHub Pages origin.
-- **`vapid-gen`** (placeholder). One-off utility that generates a VAPID key pair and returns it, behind a
-  trigger key. It is the kind of key pair `push-send` needs (the two were created a minute apart), and it
-  is not needed day to day, so it can probably be retired once the keys are safely stored elsewhere.
+- **`vapid-gen`** (retired). It used to generate a VAPID key pair behind a hardcoded trigger key. The pair in
+  use now lives in the `VAPID_JWKS` secret, so nothing needs it. The deployed function is a stub that answers
+  410 Gone and holds no key. It can be deleted in the Supabase dashboard (Edge Functions), after which this
+  folder can be removed too.
 - **`sb-index-sync`**. Upserts Second Brain manifest rows (up to 2,000 per request) into `sb_index`. The
   caller, a script on the Mac, sends a token in `x-sync-token`. It is compared as a SHA-256 hash with the row
   named `sb-index-sync` in `sync_tokens`, so no key is in the source. Only known file types and
