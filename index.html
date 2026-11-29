@@ -958,8 +958,15 @@ async function vHealth(m){
   for(const l of logs){
     const d=(byDay[l.log_date] ||= {});
     if(l.metric==='workout') d.workout=(d.workout||0)+Number(l.value||0);
-    else if(l.metric==='steps'){ if(l.source==='apple_watch' || d.steps==null) d.steps=Math.round(Number(l.value)); }
+    else if(l.metric==='steps'){ (d._st ||= {})[l.source==='apple_watch'?'w':l.source==='oura'?'o':'s']=Math.round(Number(l.value)); }
     else d[l.metric]=Number(l.value);
+  }
+  // Steps: Watch is primary, but on days it was clearly not worn (under half of what Oura counted) use Oura.
+  // Per day, so the tile, sparkline, averages and table all agree. Falls back Oura -> manual entry when the Watch has no row.
+  for(const d of Object.values(byDay)){
+    const st=d._st; if(!st) continue; delete d._st;
+    const {w,o,s}=st;
+    d.steps = (w!=null && !(o>0 && w<0.5*o)) ? w : (o!=null ? o : (s ?? w));
   }
   const allDays=Object.keys(byDay).sort();
   // Cumulative metrics accrue over the day, so today's value is partial — exclude it from tiles/averages.
@@ -1048,7 +1055,21 @@ async function vHealth(m){
     cT.innerHTML='<h2>Measurements</h2><div class="mtiles"></div>';
     const grid=cT.querySelector('.mtiles');
     let ci=0;
-    for(const key of TILE_ORDER){
+    // Watch is primary, but it often records only fragments of a night (or nothing) when the ring was worn instead.
+    // Sleep tiles switch together to Oura when Oura has a newer night than the Watch's last sleep total;
+    // HRV / resting HR / resp rate switch per metric when Oura's latest day is strictly newer.
+    // Oura labels carry "(Oura)", so the tile always shows which source it is reading.
+    const lastDay=metric=>{ const ds=daysFor(metric); for(let i=ds.length-1;i>=0;i--) if(byDay[ds[i]][metric]!=null) return ds[i]; return null; };
+    const OURA_FALLBACK={sleep_hours_watch:'sleep_hours', deep_sleep_watch:'deep_sleep', rem_sleep_watch:'rem_sleep', sleep_efficiency_watch:'sleep_efficiency', hrv_watch:'hrv', resting_hr_watch:'resting_hr', resp_rate_watch:'resp_rate'};
+    const SLEEP_GROUP=new Set(['sleep_hours_watch','deep_sleep_watch','rem_sleep_watch','sleep_efficiency_watch']);
+    const ouraSleepNewer=(lastDay('sleep_hours')||'') > (lastDay('sleep_hours_watch')||'');
+    const tileSource=key=>{
+      const o=OURA_FALLBACK[key]; if(!o) return key;
+      const useOura = SLEEP_GROUP.has(key) ? ouraSleepNewer : (lastDay(o)||'') > (lastDay(key)||'');
+      return (useOura && latest(o)!=null) ? o : key;
+    };
+    for(const tileKey of TILE_ORDER){
+      const key=tileSource(tileKey);
       const cfg=HMETRICS[key]; const lv=latest(key); if(lv==null) continue;
       const a7=avg(series(key,7)), a30=avg(series(key,30));
       let cls='flat', arrow='→';
