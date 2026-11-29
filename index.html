@@ -2086,55 +2086,129 @@ async function vReflect(m){
 // COACH
 async function vCoach(m){
   const mySeq=renderSeq;
-  const [notes, inbox, wos] = await Promise.all([
+  const [notes, inbox, wos, lastDone] = await Promise.all([
     qf(()=>sb.from('coach_notes').select('*').neq('status','dismissed').order('created_at',{ascending:false}).limit(20), 'Coach notes'),
     qf(()=>sb.from('claude_inbox').select('*').order('created_at',{ascending:false}).limit(10), 'Inbox'),
-    qf(()=>sb.from('work_orders').select('*').neq('status','archived').order('created_at',{ascending:false}).limit(8), 'Work orders'),
+    qf(()=>sb.from('work_orders').select('*').neq('status','archived').order('created_at',{ascending:false}).limit(25), 'Work orders'),
+    qf(()=>sb.from('work_orders').select('completed_at').not('completed_at','is',null).order('completed_at',{ascending:false}).limit(1), 'Last finished order'),
   ]);
   if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
 
-  // Work orders: delegate real production work
+  // Work orders: delegate real production work. There is no live telemetry from the runner, so every timing
+  // statement here is an estimate drawn from when an order was created or started, and says so.
+  const HOUR=36e5, now=Date.now();
+  const lastRun = lastDone && lastDone[0] ? new Date(lastDone[0].completed_at) : null;
+  const ago=(d)=>{ const h=(now-new Date(d).getTime())/HOUR; return h<1?'less than an hour ago' : h<24? Math.round(h)+' h ago' : fmtD(new Date(d).toLocaleDateString('en-CA')); };
+  const isSys=w=>String(w.instruction||'').startsWith('[health-analysis]');
+  const GROUPS=[['question','Needs your input','amber'],['running','Working','amber'],['queued','Queued','accent'],['failed','Failed','bad'],['done','Ready','']];
+  const stOf=w=>GROUPS.some(g=>g[0]===w.status)? w.status : 'queued';
+  const counts=Object.fromEntries(GROUPS.map(g=>[g[0], wos.filter(w=>stOf(w)===g[0]).length]));
+  const waiting=wos.filter(w=>stOf(w)==='queued'||stOf(w)==='running');
+  const oldestWait = waiting.length ? Math.max(...waiting.map(w=>now-new Date(w.started_at&&stOf(w)==='running'?w.started_at:w.created_at).getTime()))/HOUR : 0;
+  const runnerQuiet = waiting.length && oldestWait>3 && (!lastRun || (now-lastRun.getTime())/HOUR>24);
+
   const cw=document.createElement('div'); cw.className='card';
-  cw.innerHTML='<h2>Work orders</h2><div class="small muted" style="margin-bottom:8px">Delegate real production work — drafting, revising, building materials. Claude runs it on your Mac using your skills and files, saves <em>drafts only</em> (nothing gets sent or published), and reports back here — usually within the workday.</div>'+
-    '<textarea id="wo-text" placeholder="e.g. Draft the Jul 31 workshop run-of-show, starting from the Feb 2026 decks…" style="min-height:64px"></textarea>'+
-    '<div class="addrow">'+projSelect('wo-proj')+'<button class="btn small" id="wo-go" style="margin-left:auto">Queue work order</button></div><div id="wo-list"></div>';
+  cw.innerHTML='<h2>Create a draft</h2>'+
+    '<div class="small muted" style="margin-bottom:8px">Delegate production work: drafting, revising, building materials. Claude saves <em>drafts only</em>; nothing is sent or published.</div>'+
+    '<textarea id="wo-text" aria-label="Describe the work" placeholder="e.g. Draft the Jul 31 workshop run-of-show, starting from the Feb 2026 decks…" style="min-height:64px"></textarea>'+
+    '<div class="addrow">'+projSelect('wo-proj')+'<button class="btn small" id="wo-go" style="margin-left:auto">Queue work order</button></div>'+
+    '<div class="small muted" style="margin-top:8px">Orders run on Claude\'s next pass, about every 2 hours between 9 AM and 7 PM, while your Mac is awake with the Claude app open. This timing is an estimate, not a live status.</div>'+
+    '<div id="wo-summary" style="margin-top:14px"></div><div id="wo-list"></div>';
   m.appendChild(cw);
-  cw.querySelector('#wo-go').onclick=async ()=>{
-    const v=$('#wo-text').value.trim(); if(!v) return;
-    await q(sb.from('work_orders').insert({instruction:v, project_id:$('#wo-proj').value||null, source:'app'}),'Queue order');
-    render(); toast('Queued — Claude picks this up on its next pass');
+  bindDraft(cw.querySelector('#wo-text'),'wo-text');
+  const goBtn=cw.querySelector('#wo-go');
+  goBtn.onclick=async ()=>{
+    const v=$('#wo-text').value.trim(); if(!v || goBtn.disabled) return; goBtn.disabled=true;
+    try{
+      await q(sb.from('work_orders').insert({instruction:v, project_id:$('#wo-proj').value||null, source:'app'}),'Queue order');
+      setDraft('wo-text',''); toast('Queued. Claude picks it up on its next pass'); render();
+    }catch(e){ goBtn.disabled=false; }
   };
+
+  // Summary strip: one chip per status that has orders, plus the last time anything finished.
+  const sum=cw.querySelector('#wo-summary');
+  const chips=GROUPS.filter(g=>counts[g[0]]).map(g=>'<span class="chip '+g[2]+'">'+counts[g[0]]+' '+g[1].toLowerCase()+'</span>').join('');
+  sum.innerHTML='<div class="row" style="flex-wrap:wrap; gap:6px">'+(chips||'<span class="small muted">No active orders.</span>')+
+    '<span class="small muted" style="margin-left:auto">Last finished: '+(lastRun? esc(ago(lastRun)) : 'never')+'</span></div>'+
+    (runnerQuiet? '<div class="small" style="margin-top:8px; padding:8px 10px; border-radius:10px; background:var(--amber-soft); color:var(--amber)">Nothing has finished since '+esc(lastRun?fmtD(lastRun.toLocaleDateString('en-CA')):'the start')+', and an order has been waiting over '+Math.round(oldestWait)+' hours. Claude\'s runner may be paused: your Mac may be asleep or the Claude app closed. Orders will run when it is back.</div>' : '');
+
   const wl=cw.querySelector('#wo-list');
-  const WO_CHIP={queued:['queued','accent'], running:['running','amber'], done:['done',''], failed:['failed',''], question:['needs your input','amber']};
-  for(const w of wos){
-    const st=WO_CHIP[w.status]||[w.status,''];
+  const ORDER=Object.fromEntries(GROUPS.map((g,i)=>[g[0],i]));
+  const sorted=wos.slice().sort((x,y)=> ORDER[stOf(x)]-ORDER[stOf(y)] || (new Date(y.created_at)-new Date(x.created_at)));
+  const quoted=t=>{ const one=String(t||'').replace(/\s+/g,' ').trim(); return one.length>70? one.slice(0,70)+'…' : one; };
+  for(const w of sorted){
+    const st=stOf(w), grp=GROUPS.find(g=>g[0]===st);
     const p=w.project_id?projById(w.project_id):null;
-    const d=document.createElement('div'); d.className='note'+(w.status!=='done'&&w.status!=='failed'?' new':'');
-    d.innerHTML='<div>'+esc(w.instruction)+'</div>'+
-      '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px"><span class="chip '+st[1]+'">'+st[0]+'</span>'+(p?'<span class="chip">'+esc(p.name)+'</span>':'')+'<span class="small muted">'+fmtD(w.created_at.slice(0,10))+'</span></div>'+
-      (w.result_md?'<div class="body" style="margin-top:6px; padding-left:10px; border-left:3px solid var(--accent)">'+md(w.result_md)+'</div>':'')+
-      ((Array.isArray(w.output_paths)&&w.output_paths.length)?'<div class="small mono muted" style="margin-top:4px; word-break:break-all">'+w.output_paths.map(pp=>esc(pp)).join('<br>')+'</div>':'')+
-      '<div style="display:flex; margin-top:4px"><button class="small muted" style="margin-left:auto" aria-label="Archive order">✕</button></div>';
-    d.querySelector('button[aria-label="Archive order"]').onclick=async ()=>{ await q(sb.from('work_orders').update({status:'archived'}).eq('id',w.id),'Archive'); render(); };
+    const d=document.createElement('div'); d.className='note'+(st!=='done'&&st!=='failed'?' new':'');
+    // A status line that says what is happening and what you can do about it.
+    let line='';
+    if(st==='queued'){
+      const h=(now-new Date(w.created_at).getTime())/HOUR;
+      line = h>3 ? 'Waiting '+Math.round(h)+' hours. That is longer than the usual pass interval of about 2 hours (9 AM to 7 PM), so it may be delayed.'
+                 : 'Queued '+ago(w.created_at)+'. Usually picked up within about 2 hours during the 9 AM to 7 PM window.';
+    } else if(st==='running'){
+      const h=(now-new Date(w.started_at||w.created_at).getTime())/HOUR;
+      line = h>2 ? 'Working for about '+Math.round(h)+' hours. That is longer than usual.' : 'Started '+ago(w.started_at||w.created_at)+'.';
+    } else if(st==='question'){ line='Claude has a question for you before it can continue.';
+    } else if(st==='failed'){ line='This order did not finish.';
+    } else if(w.completed_at){ line='Finished '+ago(w.completed_at)+'.'; }
+    const hasResult=!!w.result_md, paths=Array.isArray(w.output_paths)?w.output_paths:[];
+    d.innerHTML='<div>'+(isSys(w)? '<em>Health analysis refresh</em>' : esc(w.instruction))+'</div>'+
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px"><span class="chip '+grp[2]+'">'+grp[1]+'</span>'+(p?'<span class="chip">'+esc(p.name)+'</span>':'')+'<span class="small muted">'+fmtD(w.created_at.slice(0,10))+'</span></div>'+
+      (line?'<div class="small muted" style="margin-top:4px">'+esc(line)+'</div>':'')+
+      (hasResult? '<div class="wo-result" style="margin-top:6px; padding-left:10px; border-left:3px solid var(--accent)"></div>' : '')+
+      (paths.length? '<div class="small muted" style="margin-top:6px">Saved on your Mac:</div><div class="small mono muted" style="word-break:break-all">'+paths.map(pp=>esc(pp)).join('<br>')+'</div>' : '')+
+      '<div class="row wo-actions" style="margin-top:6px; gap:8px"></div>';
+    // Result: a short preview, with the full text one tap away.
+    if(hasResult){
+      const box=d.querySelector('.wo-result');
+      const plain=String(w.result_md).replace(/[#*_`>-]+/g,' ').replace(/\s+/g,' ').trim();
+      const long=plain.length>220;
+      const render_=open=>{
+        box.innerHTML=(open||!long? '<div class="body">'+md(w.result_md)+'</div>' : '<div class="body">'+esc(plain.slice(0,220).replace(/\s+\S*$/,''))+'…</div>')+
+          (long? '<button class="small" style="color:var(--accent); margin-top:4px" aria-expanded="'+(open?'true':'false')+'">'+(open?'Show less':'Open full result')+'</button>' : '');
+        const t=box.querySelector('button'); if(t) t.onclick=()=>render_(!open);
+      };
+      render_(false);
+    }
+    const act=d.querySelector('.wo-actions');
+    const addBtn=(label,fn,cls)=>{ const b=document.createElement('button'); b.className='btn ghost small'+(cls?' '+cls:''); b.textContent=label; let busy=false; b.onclick=async()=>{ if(busy) return; busy=true; try{ await fn(); }finally{ busy=false; } }; act.appendChild(b); };
+    if(st==='question') addBtn('Reply to Claude', async ()=>{
+      const box=$('#ci-text'); box.value='Re: "'+quoted(w.instruction)+'"\n'; box.dispatchEvent(new Event('input')); box.scrollIntoView({block:'center'}); box.focus(); box.setSelectionRange(box.value.length, box.value.length);
+      toast('Write your answer below and send it to Claude');
+    });
+    if(st==='failed') addBtn('Retry', async ()=>{
+      await q(sb.from('work_orders').insert({instruction:w.instruction, project_id:w.project_id||null, source:'app'}),'Retry order');
+      await q(sb.from('work_orders').update({status:'archived'}).eq('id',w.id),'Archive');
+      toast('Queued again'); render();
+    });
+    const arch=document.createElement('button'); arch.className='small muted'; arch.style.marginLeft='auto'; arch.setAttribute('aria-label','Archive order'); arch.textContent='✕'; arch.title='Archive';
+    arch.onclick=async ()=>{ await q(sb.from('work_orders').update({status:'archived'}).eq('id',w.id),'Archive'); render(); };
+    act.appendChild(arch);
     wl.appendChild(d);
   }
+  if(!sorted.length) wl.innerHTML='<div class="empty">No orders yet. Describe something above and Claude will draft it.</div>';
 
   const c1=document.createElement('div'); c1.className='card';
-  c1.innerHTML='<h2>Message Claude</h2><div class="small muted" style="margin-bottom:8px">Ask for advice, delegate a task, or leave context. Claude reads these during your morning brief (or when you chat directly).</div>'+
-    '<textarea id="ci-text" placeholder="e.g. Help me figure out how to sequence the SCPS modules vs. the book deadline…"></textarea>'+
+  c1.innerHTML='<h2>Ask for guidance</h2><div class="small muted" style="margin-bottom:8px">Ask for advice or leave context. This is not instant: Claude reads messages during your morning brief, or when you chat with it directly.</div>'+
+    '<textarea id="ci-text" aria-label="Message to Claude" placeholder="e.g. Help me figure out how to sequence the SCPS modules vs. the book deadline…"></textarea>'+
     '<button class="btn small" id="ci-go" style="margin-top:10px">Send to Claude</button>';
   m.appendChild(c1);
+  bindDraft($('#ci-text'),'ci-text');
   $('#ci-go').onclick=async ()=>{
-    const v=$('#ci-text').value.trim(); if(!v) return;
-    await q(sb.from('claude_inbox').insert({message:v}),'Send'); render(); toast('Sent — Claude will pick this up');
+    const v=$('#ci-text').value.trim(); const b=$('#ci-go'); if(!v || b.disabled) return; b.disabled=true;
+    try{ await q(sb.from('claude_inbox').insert({message:v}),'Send'); setDraft('ci-text',''); toast('Sent. It stays queued until Claude reads it'); render(); }
+    catch(e){ b.disabled=false; }
   };
 
   if(inbox.length){
     const c2=document.createElement('div'); c2.className='card';
     c2.innerHTML='<h2>Your messages</h2>'+inbox.map(i=>'<div class="note"><div>'+esc(i.message)+'</div>'+
-      (i.response?'<div class="body" style="margin-top:6px; padding-left:10px; border-left:3px solid var(--accent)">'+md(i.response)+'</div>':'<div class="small muted" style="margin-top:4px">'+(i.status==='new'?'Waiting for Claude':'Seen')+'</div>')+
-      '<div class="small muted">'+fmtD(i.created_at.slice(0,10))+'</div></div>').join('');
+      (i.response?'<div class="body" style="margin-top:6px; padding-left:10px; border-left:3px solid var(--accent)">'+md(i.response)+'</div>':'')+
+      '<div class="row" style="gap:6px; margin-top:4px"><span class="chip '+(i.response?'':(i.status==='new'?'accent':''))+'">'+(i.response?'answered':(i.status==='new'?'waiting for Claude':'seen, no reply yet'))+'</span>'+
+      '<span class="small muted">'+fmtD(i.created_at.slice(0,10))+(i.response&&i.responded_at?' · answered '+fmtD(String(i.responded_at).slice(0,10)):'')+'</span></div>'+
+      ((!i.response && i.status==='new' && (Date.now()-new Date(i.created_at).getTime())>36e5*30)?'<div class="small muted" style="margin-top:2px">Not picked up yet. Claude reads messages during the morning brief or when you chat with it directly.</div>':'')+'</div>').join('');
     m.appendChild(c2);
   }
 
@@ -2154,7 +2228,7 @@ async function vCoach(m){
   m.appendChild(c3);
 
   const c4=document.createElement('div'); c4.className='card';
-  c4.innerHTML='<h2>How this works</h2><div class="small">'+
+  c4.className='card fold'; c4.innerHTML='<h2 style="cursor:pointer" tabindex="0" role="button" aria-expanded="false" id="how-h">How this works<span class="spacer"></span><span aria-hidden="true">▾</span></h2><div class="small" id="how-b" hidden>'+
     '<p style="margin-bottom:6px">• <strong>6:00 AM daily</strong> — Claude reads your Gmail, calendars, tasks, and health logs, then writes your brief and coaching here.</p>'+
     '<p style="margin-bottom:6px">• <strong>Sunday 5:00 PM</strong> — weekly review: project progress, what to adjust, plan for the week.</p>'+
     '<p style="margin-bottom:6px">• Scheduled runs need your Mac awake with the Claude app open; otherwise they run at next launch.</p>'+
@@ -2163,6 +2237,9 @@ async function vCoach(m){
     '<p style="margin-bottom:6px">• <strong>Work orders</strong> — delegated production work runs on your Mac every ~2 hours (9am–7pm), one order at a time, drafts only.</p>'+
     '<p>• You can also just chat with Claude anytime — it manages this same database.</p></div>';
   m.appendChild(c4);
+  { const h=c4.querySelector('#how-h'), b=c4.querySelector('#how-b');
+    const flip=()=>{ b.hidden=!b.hidden; h.setAttribute('aria-expanded', b.hidden?'false':'true'); c4.querySelector('h2 span[aria-hidden]').textContent=b.hidden?'▾':'▴'; if(!b.hidden) h.style.marginBottom='10px'; else h.style.marginBottom=''; };
+    h.onclick=flip; h.addEventListener('keydown', e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); flip(); } }); }
 }
 
 // ------- modal & settings -------
@@ -2432,7 +2509,7 @@ let loadedDate=todayStr(), lastSync=Date.now(), hiddenAt=null, needRefresh=false
 function userBusy(){
   if(pendingQ>0) return true;
   if($('#modal-bg').classList.contains('on')) return true;
-  const draftBound=new Set(['cap-task','cap-note','rf-text']);
+  const draftBound=new Set(['cap-task','cap-note','rf-text','wo-text','ci-text']);
   for(const el of document.querySelectorAll('#main input, #main textarea')){
     if(el.type==='search'||el.type==='date'||el.type==='checkbox'||el.type==='radio') continue;
     if(draftBound.has(el.id) || el.classList.contains('gr-i')) continue;   // restored from a saved draft after the refresh
