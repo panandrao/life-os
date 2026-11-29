@@ -325,6 +325,11 @@ nav#nav button.on{background:var(--accent-soft); color:var(--accent)}
 .mtile .spark{margin:5px 0 3px; height:32px}
 .mtile .sub{font-size:11px; color:var(--muted); display:flex; align-items:center; gap:5px; font-variant-numeric:tabular-nums}
 .mtile .delta{font-weight:600}
+.mtile .sub{flex-wrap:wrap}
+.mtile .asof{font-weight:400; text-transform:none; letter-spacing:0; opacity:.85}
+.tfilters{display:flex; gap:6px; flex-wrap:wrap}
+.tfilters .chip{padding:6px 12px; font-size:12.5px; cursor:pointer}
+.hero button.stat{cursor:pointer; font-family:inherit}
 .mtile .delta.good{color:var(--good)} .mtile .delta.bad{color:var(--bad)} .mtile .delta.flat{color:var(--muted)}
 .analysis{display:grid; gap:12px}
 @media(min-width:720px){.analysis{grid-template-columns:1fr 1fr}}
@@ -342,7 +347,7 @@ nav#nav button.on{background:var(--accent-soft); color:var(--accent)}
     <img src="wordmark.png" alt="RaoOS" style="width:210px; max-width:75%; display:block; margin-bottom:8px; background:#fff; padding:8px 12px; border-radius:10px">
     <div class="sub">Your projects, health, family & focus — managed with Claude.</div>
     <label for="li-email">Email</label>
-    <input id="li-email" type="email" value="rhetorrao@gmail.com" autocomplete="username">
+    <input id="li-email" type="email" autocomplete="username">
     <label for="li-pass">Password</label>
     <input id="li-pass" type="password" autocomplete="current-password">
     <div id="li-err" class="small" style="color:var(--bad); margin-top:8px"></div>
@@ -371,7 +376,7 @@ nav#nav button.on{background:var(--accent-soft); color:var(--accent)}
 </div>
 
 <div id="modal-bg"><div id="modal"></div></div>
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite"></div>
 
 <script type="module">
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
@@ -436,14 +441,17 @@ async function qf(factory, label){
 const S = { areas:[], projects:[], tasksOpen:[], profile:{}, view:'today', projDetail:null };
 
 async function loadCore(){
-  const [areas, projects, tasks, prof] = await Promise.all([
+  const [areas, projects, tasks, prof, ouraRows] = await Promise.all([
     qf(()=>sb.from('life_areas').select('*').order('sort_order'), 'Areas'),
     qf(()=>sb.from('projects').select('*').order('sort_order'), 'Projects'),
     qf(()=>sb.from('tasks').select('*').in('status',['todo','doing']).order('due_date',{ascending:true, nullsFirst:false}), 'Tasks'),
-    qf(()=>sb.from('user_profile').select('*'), 'Profile'),
+    qf(()=>sb.from('user_profile').select('*').neq('key','oura'), 'Profile'),
+    // Oura: only the sync status reaches the browser. The access token stays in the database for the sync function.
+    sb.from('user_profile').select('key, last_sync:value->>last_sync').eq('key','oura').then(r=>r.data||[], ()=>[]),
   ]);
   S.areas=areas; S.projects=projects; S.tasksOpen=tasks;
   S.profile = Object.fromEntries(prof.map(r=>[r.key, r.value]));
+  if(ouraRows[0]) S.profile.oura={connected:true, last_sync:ouraRows[0].last_sync};
 }
 const areaById = id => S.areas.find(a=>a.id===id);
 const projById = id => S.projects.find(p=>p.id===id);
@@ -479,6 +487,17 @@ window.addEventListener('hashchange', ()=>{ const h=location.hash.replace('#',''
 // ------- task bits -------
 // Starred tasks always sort first; within each group the caller's own order is kept (stable sort).
 function starFirst(arr, cmp){ return arr.slice().sort((a,b)=> (b.starred?1:0)-(a.starred?1:0) || (cmp?cmp(a,b):0)); }
+// A task has two independent dates: scheduled_for = the day you plan to work on it, due_date = a real deadline.
+const firstDate = t => [t.scheduled_for, t.due_date].filter(Boolean).sort()[0] || null;
+const isToday = (t, today) => !!(t.starred || (t.due_date && t.due_date<=today) || (t.scheduled_for && t.scheduled_for<=today));
+const isInbox = t => !t.project_id && !t.due_date && !t.scheduled_for;   // not organized yet
+const byFirstDate = (a,b)=>{ const x=firstDate(a)||'9999', y=firstDate(b)||'9999'; return x<y?-1 : x>y?1 : a.priority-b.priority; };
+// Unsaved writing is mirrored to this device's storage until a save succeeds, so a re-render, tab switch or reload can't lose it.
+const DRAFT_PREFIX='raoos.draft.';
+function getDraft(k){ try{ return JSON.parse(localStorage.getItem(DRAFT_PREFIX+k)); }catch(e){ return null; } }
+function setDraft(k,v){ try{ if(v==null || v==='') localStorage.removeItem(DRAFT_PREFIX+k); else localStorage.setItem(DRAFT_PREFIX+k, JSON.stringify(v)); }catch(e){} }
+function clearDrafts(){ try{ Object.keys(localStorage).filter(k=>k.startsWith(DRAFT_PREFIX)).forEach(k=>localStorage.removeItem(k)); }catch(e){} }
+function bindDraft(el,k){ if(!el) return; const v=getDraft(k); if(typeof v==='string' && !el.value) el.value=v; el.addEventListener('input', ()=>setDraft(k, el.value)); }
 const STAR_SVG='<svg viewBox="0 0 24 24"><path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.3 1.1 6.1L12 17.1 6.6 20l1.1-6.1L3.2 9.6l6.1-.8z"/></svg>';
 function taskRow(t, showProj=true){
   const div=document.createElement('div');
@@ -490,6 +509,7 @@ function taskRow(t, showProj=true){
   const meta=[];
   if(showProj && proj) meta.push('<span class="chip">'+esc(proj.name)+'</span>');
   if(t.priority===1) meta.push('<span class="chip amber">P1</span>');
+  if(t.scheduled_for && t.scheduled_for!==t.due_date && t.status!=='done') meta.push('<span class="small muted">planned '+fmtD(t.scheduled_for)+'</span>');
   if(t.due_date) meta.push('<span class="small '+(over?'overdue':'muted')+'">'+(over?'overdue · ':'due ')+fmtD(t.due_date)+'</span>');
   if(t.source && t.source!=='manual') meta.push('<span class="chip">'+esc(t.source)+'</span>');
   div.innerHTML = '<span class="box" aria-hidden="true">✓</span><div class="t"><div>'+esc(t.title)+'</div>'+
@@ -551,7 +571,8 @@ function editTaskModal(t){
     '<label>Title</label><input id="et-title" value="'+esc(t.title)+'">'+
     '<label>Description</label><textarea id="et-notes" style="min-height:76px">'+esc(t.notes||'')+'</textarea>'+
     '<div style="display:flex; gap:10px; flex-wrap:wrap">'+
-      '<div style="flex:1; min-width:140px"><label>Due date</label><input id="et-due" type="date" value="'+esc(t.due_date||'')+'"></div>'+
+      '<div style="flex:1; min-width:140px"><label for="et-plan">Plan for</label><input id="et-plan" type="date" value="'+esc(t.scheduled_for||'')+'"></div>'+
+      '<div style="flex:1; min-width:140px"><label for="et-due">Due by (deadline)</label><input id="et-due" type="date" value="'+esc(t.due_date||'')+'"></div>'+
       '<div style="flex:1; min-width:120px"><label>Priority</label><select id="et-pri"><option value="1"'+(t.priority===1?' selected':'')+'>P1 — urgent</option><option value="2"'+(t.priority===2?' selected':'')+'>P2 — normal</option><option value="3"'+(t.priority===3?' selected':'')+'>P3 — someday</option></select></div>'+
     '</div>'+
     '<label class="row" style="gap:8px; margin-top:10px; cursor:pointer"><input id="et-star" type="checkbox" style="width:auto; margin:0"'+(t.starred?' checked':'')+'> <span>★ Starred — pin to the top of today\'s list</span></label>'+
@@ -565,8 +586,8 @@ function editTaskModal(t){
   $('#et-title').focus();
   $('#et-save').onclick=async ()=>{
     const title=$('#et-title').value.trim(); if(!title){ toast('Title can\'t be empty'); return; }
-    const due=$('#et-due').value||null;
-    const upd={ title, notes:($('#et-notes').value.trim()||null), due_date:due, scheduled_for:due, priority:Number($('#et-pri').value), starred:$('#et-star').checked, project_id:($('#et-proj').value||null), updated_at:new Date().toISOString() };
+    const due=$('#et-due').value||null, plan=$('#et-plan').value||null;
+    const upd={ title, notes:($('#et-notes').value.trim()||null), due_date:due, scheduled_for:plan, priority:Number($('#et-pri').value), starred:$('#et-star').checked, project_id:($('#et-proj').value||null), updated_at:new Date().toISOString() };
     const btn=$('#et-save'); btn.disabled=true;
     try{
       await q(sb.from('tasks').update(upd).eq('id',t.id),'Save task');
@@ -582,8 +603,8 @@ function editTaskModal(t){
     closeModal(); toast('Task dropped'); render();
   };
 }
-async function addTask(title, projectId, due, priority=2){
-  const t = await q(sb.from('tasks').insert({title, project_id:projectId||null, due_date:due||null, scheduled_for:due||null, priority}).select().single(),'Add task');
+async function addTask(title, projectId, dates={}, priority=2){
+  const t = await q(sb.from('tasks').insert({title, project_id:projectId||null, due_date:dates.due||null, scheduled_for:dates.plan||null, priority}).select().single(),'Add task');
   S.tasksOpen.push(t);
   return t;
 }
@@ -638,33 +659,40 @@ async function vToday(m){
   const hero=document.createElement('div'); hero.className='card hero';
   const hr=new Date().getHours();
   const greet = hr<12?'Good morning':(hr<17?'Good afternoon':'Good evening');
-  const dueCount = S.tasksOpen.filter(t=> (t.due_date && t.due_date<=today) || (t.scheduled_for && t.scheduled_for<=today)).length;
+  const dueCount = S.tasksOpen.filter(t=>isToday(t,today)).length;   // same rule as the list below
+  const inboxCount = S.tasksOpen.filter(isInbox).length;
   hero.innerHTML='<div class="kick">'+new Date().toLocaleDateString('en-US',{weekday:'long', month:'long', day:'numeric'})+'</div>'+
     '<div class="greet">'+greet+', Anand.</div>'+
-    '<div class="stats"><span class="stat"><strong>'+dueCount+'</strong> for today</span><span class="stat"><strong>'+S.tasksOpen.length+'</strong> open</span><span class="stat"><strong>'+doneWeek+'</strong> shipped this week</span></div>'+
+    '<div class="stats"><span class="stat"><strong>'+dueCount+'</strong> for today</span><button class="stat" id="st-open" title="See all open tasks"><strong>'+S.tasksOpen.length+'</strong> open ›</button>'+(inboxCount?'<button class="stat" id="st-inbox" title="Tasks with no project and no date"><strong>'+inboxCount+'</strong> in inbox ›</button>':'')+'<span class="stat"><strong>'+doneWeek+'</strong> shipped this week</span></div>'+
     '<div class="seg"><button class="on" data-m="task">Task</button><button data-m="note">Note</button><button data-m="talk">Talk it out</button></div>'+
     '<div id="cap-area"></div>';
   m.appendChild(hero);
+  const goTasks=f=>{ S.taskFilter=f; S.taskQuery=''; location.hash='projects'; };
+  hero.querySelector('#st-open').onclick=()=>goTasks('all');
+  const ib=hero.querySelector('#st-inbox'); if(ib) ib.onclick=()=>goTasks('inbox');
   const capArea=hero.querySelector('#cap-area');
   function renderCap(mode){
     hero.querySelectorAll('.seg button').forEach(b=>b.classList.toggle('on', b.dataset.m===mode));
     if(mode==='task'){
       capArea.innerHTML='<div class="addrow"><input id="cap-task" placeholder="Add a task — anything on your mind…">'+projSelect('cap-proj')+'</div>'+
-        '<div class="addrow"><input id="cap-due" type="date" value="'+today+'" style="flex:0 1 auto"><button class="btn" id="cap-go" style="margin-left:auto">Add task</button></div>';
+        '<div class="addrow"><label for="cap-due" class="small" style="align-self:center; color:rgba(240,244,255,.82)">Plan for</label><input id="cap-due" type="date" value="'+today+'" style="flex:0 1 auto" title="The day you intend to do it. Clear it to send the task to your Inbox. Set a deadline from the task\'s edit button."><button class="btn" id="cap-go" style="margin-left:auto">Add task</button></div>';
       let adding=false;
       const go=async ()=>{
         const inp=$('#cap-task'); const v=inp.value.trim(); if(!v || adding) return;
-        adding=true; inp.value='';
-        try{ await addTask(v, $('#cap-proj').value, $('#cap-due').value||null); toast('Task added'); render(); }
-        catch(e){ inp.value=v; }
+        const proj=$('#cap-proj').value, plan=$('#cap-due').value||null;
+        adding=true; inp.value=''; setDraft('cap-task','');
+        try{ await addTask(v, proj, {plan}); toast(!proj && !plan ? 'Added to Inbox' : 'Task added'); render(); }
+        catch(e){ inp.value=v; setDraft('cap-task',v); }
         adding=false;
       };
+      bindDraft(capArea.querySelector('#cap-task'),'cap-task');
       capArea.querySelector('#cap-go').onclick=go;
       capArea.querySelector('#cap-task').addEventListener('keydown',e=>{ if(e.key==='Enter') go(); });
     } else if(mode==='note'){
       capArea.innerHTML='<textarea id="cap-note" placeholder="Talk about the work: context, worries, ideas, thinking out loud — Claude folds it into your next brief and plan."></textarea>'+
         '<button class="btn" id="cap-ngo" style="margin-top:8px">Save note</button>';
-      capArea.querySelector('#cap-ngo').onclick=async ()=>{ const v=$('#cap-note').value.trim(); if(!v) return; await q(sb.from('planning_notes').insert({content:v}),'Save note'); render(); toast('Noted — goes into your next brief'); };
+      bindDraft(capArea.querySelector('#cap-note'),'cap-note');
+      capArea.querySelector('#cap-ngo').onclick=async ()=>{ const v=$('#cap-note').value.trim(); if(!v) return; await q(sb.from('planning_notes').insert({content:v}),'Save note'); setDraft('cap-note',''); render(); toast('Noted — goes into your next brief'); };
     } else { renderCap('task'); voiceModal(); return; }
   }
   hero.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>renderCap(b.dataset.m));
@@ -691,8 +719,7 @@ async function vToday(m){
   c3.innerHTML='<h2>Today\'s tasks</h2>';
   // Starred tasks always lead; then by due date, then priority. Starred tasks with no date still surface here.
   const dueToday = starFirst(
-    S.tasksOpen.filter(t=> t.starred || (t.due_date && t.due_date<=today) || (t.scheduled_for && t.scheduled_for<=today)),
-    (a,b)=> (a.due_date||'9999') < (b.due_date||'9999') ? -1 : (a.due_date||'9999') > (b.due_date||'9999') ? 1 : a.priority-b.priority);
+    S.tasksOpen.filter(t=>isToday(t,today)), byFirstDate);
   if(dueToday.length===0) c3.innerHTML+='<div class="empty">Nothing scheduled for today. Add something in the box above, or check Projects.</div>';
   for(const t of dueToday) c3.appendChild(taskRow(t));
   m.appendChild(c3);
@@ -730,7 +757,7 @@ async function vToday(m){
   }
 
   // Upcoming (next 7 days)
-  const week = S.tasksOpen.filter(t=> !t.starred && t.due_date && t.due_date>today).sort((a,b)=>a.due_date<b.due_date?-1:1).slice(0,8);
+  const week = S.tasksOpen.filter(t=> !isToday(t,today) && firstDate(t)).sort(byFirstDate).slice(0,8);
   if(week.length){
     const c4=document.createElement('div'); c4.className='card';
     c4.innerHTML='<h2>Coming up</h2>';
@@ -742,6 +769,34 @@ async function vToday(m){
 // PROJECTS
 async function vProjects(m){
   m.innerHTML='';
+  // Every open task is reachable here, including ones with no project, date or star (Inbox).
+  { const today=todayStr();
+    const FILTERS=[
+      ['inbox','Inbox',isInbox,'Inbox is clear. Tasks with no project and no date land here until you organize them.'],
+      ['today','Today',t=>isToday(t,today),'Nothing planned, due or starred for today.'],
+      ['upcoming','Upcoming',t=>!isToday(t,today) && !!firstDate(t),'Nothing dated after today.'],
+      ['all','All',()=>true,'No open tasks.'],
+    ];
+    if(!S.taskFilter) S.taskFilter = S.tasksOpen.some(isInbox) ? 'inbox' : 'all';
+    const tc=document.createElement('div'); tc.className='card';
+    tc.innerHTML='<h2>Tasks</h2><div class="tfilters" role="group" aria-label="Task filter">'+
+      FILTERS.map(f=>'<button class="chip" data-f="'+f[0]+'">'+f[1]+' '+S.tasksOpen.filter(f[2]).length+'</button>').join('')+'</div>'+
+      '<input id="tk-search" type="search" aria-label="Search open tasks" placeholder="Search open tasks…" style="margin:10px 0 4px"><div id="tk-list"></div>';
+    const list=tc.querySelector('#tk-list'), search=tc.querySelector('#tk-search');
+    search.value=S.taskQuery||'';
+    const draw=()=>{
+      const f=FILTERS.find(x=>x[0]===S.taskFilter)||FILTERS[3];
+      tc.querySelectorAll('.tfilters .chip').forEach(b=>{ const on=b.dataset.f===f[0]; b.classList.toggle('accent',on); b.setAttribute('aria-pressed', on?'true':'false'); });
+      const qy=(S.taskQuery||'').trim().toLowerCase();
+      const rows=starFirst(S.tasksOpen.filter(f[2]).filter(t=> !qy || (t.title+' '+(t.notes||'')+' '+(projById(t.project_id)?.name||'')).toLowerCase().includes(qy)), byFirstDate);
+      list.innerHTML = rows.length ? '' : '<div class="empty">'+(qy?'No open task matches that search.':f[3])+'</div>';
+      for(const t of rows) list.appendChild(taskRow(t));
+    };
+    tc.querySelectorAll('.tfilters .chip').forEach(b=>b.onclick=()=>{ S.taskFilter=b.dataset.f; draw(); });
+    search.addEventListener('input', ()=>{ S.taskQuery=search.value; draw(); });
+    draw();
+    m.appendChild(tc);
+  }
   const openByProj = {};
   for(const t of S.tasksOpen) if(t.project_id) openByProj[t.project_id]=(openByProj[t.project_id]||0)+1;
   for(const kind of ['work','life']){
@@ -782,8 +837,10 @@ function newProjectModal(kind){
 }
 async function vProject(m, pid){
   const p=projById(pid); const a=areaById(p.area_id);
-  const [allTasks, notes] = await Promise.all([
-    qf(()=>sb.from('tasks').select('*').eq('project_id',pid).order('created_at',{ascending:false}).limit(60), 'Tasks'),
+  // Open tasks are fetched on their own (no limit), so completed history can never push them out of view.
+  const [openTasks, doneTasks, notes] = await Promise.all([
+    qf(()=>sb.from('tasks').select('*').eq('project_id',pid).in('status',['todo','doing']).order('created_at',{ascending:false}), 'Tasks'),
+    qf(()=>sb.from('tasks').select('*').eq('project_id',pid).eq('status','done').order('completed_at',{ascending:false, nullsFirst:false}).limit(10), 'Completed tasks'),
     qf(()=>sb.from('coach_notes').select('*').eq('project_id',pid).neq('status','dismissed').order('created_at',{ascending:false}).limit(5), 'Notes'),
   ]);
   m.innerHTML='';
@@ -805,17 +862,17 @@ async function vProject(m, pid){
 
   const tc=document.createElement('div'); tc.className='card';
   tc.innerHTML='<h2>Tasks</h2>';
-  const open=starFirst(allTasks.filter(t=>['todo','doing'].includes(t.status)));
-  const done=allTasks.filter(t=>t.status==='done').slice(0,10);
+  const open=starFirst(openTasks);
+  const done=doneTasks;
   if(open.length===0) tc.innerHTML+='<div class="empty">No open tasks.</div>';
   for(const t of open) tc.appendChild(taskRow(t,false));
   const add=document.createElement('div'); add.className='addrow';
-  add.innerHTML='<input id="pt-title" placeholder="Add task…"><input id="pt-due" type="date" style="width:auto"><button class="btn small" id="pt-go">Add</button>';
+  add.innerHTML='<input id="pt-title" placeholder="Add task…"><input id="pt-due" type="date" style="width:auto" aria-label="Due by (deadline)" title="Due by (deadline). Optional."><button class="btn small" id="pt-go">Add</button>';
   tc.appendChild(add);
   tc.querySelector('#pt-go').onclick=async ()=>{
     const inp=$('#pt-title'); const v=inp.value.trim(); if(!v) return;
     inp.value='';
-    try{ await addTask(v, pid, $('#pt-due').value||null); toast('Added'); render(); }
+    try{ await addTask(v, pid, {due:$('#pt-due').value||null}); toast('Added'); render(); }
     catch(e){ inp.value=v; }
   };
   tc.querySelector('#pt-title').addEventListener('keydown',e=>{ if(e.key==='Enter') tc.querySelector('#pt-go').click(); });
@@ -957,17 +1014,27 @@ const TILE_GROUPS=[
 ];
 const TABLE_ORDER=['sleep_hours_watch','deep_sleep_watch','rem_sleep_watch','core_sleep_watch','sleep_efficiency_watch','hrv_watch','resting_hr_watch','spo2','resp_rate_watch','wrist_temp','breathing_disturb','cardio_recovery','walking_hr','sleep_hours','sleep_score','readiness','hrv','resting_hr','resp_rate','deep_sleep','rem_sleep','sleep_efficiency','steps','flights','daylight_min','activity_score','active_cal','active_energy','exercise_min','stand_hours','vo2_max','workout','weight'];
 const SPARK_COLORS=['var(--accent)','var(--accent2)','var(--accent3)'];
+// vals is one entry per calendar day; null = no reading. Gaps stay gaps (the line breaks) instead of being closed up.
 function sparkline(vals,color){
-  vals=vals.filter(v=>v!=null);
-  if(vals.length<2) return '<div style="height:32px"></div>';
-  const w=120,h=32,pad=3, mn=Math.min(...vals), mx=Math.max(...vals), rng=(mx-mn)||1;
+  const have=vals.filter(v=>v!=null);
+  if(have.length<2) return '<div style="height:32px"></div>';
+  const w=120,h=32,pad=3, mn=Math.min(...have), mx=Math.max(...have), rng=(mx-mn)||1;
   const step=(w-2*pad)/(vals.length-1);
-  const pts=vals.map((v,i)=>[+(pad+i*step).toFixed(1), +(h-pad-((v-mn)/rng)*(h-2*pad)).toFixed(1)]);
-  const last=pts[pts.length-1];
-  const poly=pts.map(p=>p.join(',')).join(' ');
-  return '<svg class="spark" viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none" style="width:100%;color:'+color+'">'+
-    '<polygon points="'+poly+' '+last[0]+','+(h-pad)+' '+pad+','+(h-pad)+'" fill="currentColor" opacity="0.11"/>'+
-    '<polyline points="'+poly+'" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/>'+
+  const segs=[]; let cur=[];
+  vals.forEach((v,i)=>{
+    if(v==null){ if(cur.length) segs.push(cur); cur=[]; }
+    else cur.push([+(pad+i*step).toFixed(1), +(h-pad-((v-mn)/rng)*(h-2*pad)).toFixed(1)]);
+  });
+  if(cur.length) segs.push(cur);
+  const last=segs[segs.length-1].slice(-1)[0];
+  let out='';
+  for(const sg of segs){
+    if(sg.length===1){ out+='<circle cx="'+sg[0][0]+'" cy="'+sg[0][1]+'" r="1.5" fill="currentColor"/>'; continue; }
+    const poly=sg.map(p=>p.join(',')).join(' ');
+    out+='<polygon points="'+poly+' '+sg[sg.length-1][0]+','+(h-pad)+' '+sg[0][0]+','+(h-pad)+'" fill="currentColor" opacity="0.11"/>'+
+      '<polyline points="'+poly+'" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"/>';
+  }
+  return '<svg class="spark" viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none" style="width:100%;color:'+color+'">'+out+
     '<circle cx="'+last[0]+'" cy="'+last[1]+'" r="2.3" fill="currentColor"/></svg>';
 }
 async function vHealth(m){
@@ -1001,7 +1068,15 @@ async function vHealth(m){
   // Cumulative metrics accrue over the day, so today's value is partial — exclude it from tiles/averages.
   const CUMULATIVE=new Set(['steps','active_cal','active_energy','activity_score','workout','exercise_min','stand_hours','flights','daylight_min']);
   const daysFor=metric=> CUMULATIVE.has(metric)? allDays.filter(d=>d<today) : allDays;
-  const series=(metric,n)=>{ const ds=daysFor(metric).slice(-n); return ds.map(d=>byDay[d][metric]).filter(v=>v!=null); };
+  // Fixed calendar windows: "7d" is always the last 7 calendar days (ending yesterday for cumulative metrics),
+  // whether or not every day has a reading. win() keeps the gaps; series() is the readings actually present.
+  const windowDays=(metric,n)=>{
+    const end=new Date(today+'T12:00:00'); if(CUMULATIVE.has(metric)) end.setDate(end.getDate()-1);
+    const out=[]; for(let i=n-1;i>=0;i--){ const d=new Date(end); d.setDate(d.getDate()-i); out.push(d.toLocaleDateString('en-CA')); }
+    return out;
+  };
+  const win=(metric,n)=>windowDays(metric,n).map(d=>{ const v=byDay[d]?.[metric]; return v==null?null:v; });
+  const series=(metric,n)=>win(metric,n).filter(v=>v!=null);
   const avg=arr=>arr.length? arr.reduce((a,b)=>a+b,0)/arr.length : null;
   const latest=metric=>{ const ds=daysFor(metric); for(let i=ds.length-1;i>=0;i--){ const v=byDay[ds[i]][metric]; if(v!=null) return v; } return null; };
   const hasOura = logs.some(l=>l.source==='oura');
@@ -1021,7 +1096,8 @@ async function vHealth(m){
     const useOura = SLEEP_GROUP.has(key) ? ouraSleepNewer : (lastDay(o)||'') > (lastDay(key)||'');
     return (useOura && latest(o)!=null) ? o : key;
   };
-  let ci=0;
+  let ci=0, partial=false, lastTileCard=null;
+  const cov=(n,total)=>{ if(n>=total) return ''; partial=true; return ' <span title="'+n+' of '+total+' days have a reading">('+n+'/'+total+')</span>'; };
   for(const [title, keys] of TILE_GROUPS){
     const present=keys.map(tileSource).filter(k=>latest(k)!=null);
     if(!present.length) continue;
@@ -1030,7 +1106,11 @@ async function vHealth(m){
     const grid=cT.querySelector('.mtiles');
     for(const key of present){
       const cfg=HMETRICS[key]; const lv=latest(key);
-      const a7=avg(series(key,7)), a30=avg(series(key,30));
+      const s7=series(key,7), s30=series(key,30);
+      const a7=avg(s7), a30=avg(s30);
+      // The big number is the latest reading; say so when it is older than the newest day it could be.
+      const ld=lastDay(key), stale = ld && ld<windowDays(key,1)[0];
+      const asof = stale ? ' <span class="asof">· '+new Date(ld+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'})+'</span>' : '';
       let cls='flat', arrow='→';
       if(a7!=null && a30!=null && Math.abs(a7-a30) > Math.abs(a30)*0.01){
         const up=a7>a30; arrow=up?'↑':'↓';
@@ -1038,13 +1118,18 @@ async function vHealth(m){
       }
       const color=SPARK_COLORS[ci++%3];
       const tile=document.createElement('div'); tile.className='mtile';
-      tile.innerHTML='<div class="lab">'+cfg.label+'</div>'+
+      tile.innerHTML='<div class="lab">'+cfg.label+asof+'</div>'+
         '<div class="val">'+fmtN(lv,cfg.dec)+(cfg.unit?'<span class="u">'+cfg.unit+'</span>':'')+'</div>'+
-        sparkline(series(key,14),color)+
-        '<div class="sub"><span class="delta '+cls+'">'+arrow+' 7d '+fmtN(a7,cfg.dec)+'</span><span>· 30d '+fmtN(a30,cfg.dec)+'</span></div>';
+        sparkline(win(key,14),color)+
+        '<div class="sub"><span class="delta '+cls+'">'+arrow+' 7d '+fmtN(a7,cfg.dec)+'</span>'+cov(s7.length,7)+'<span>· 30d '+fmtN(a30,cfg.dec)+'</span>'+cov(s30.length,30)+'</div>';
       grid.appendChild(tile);
     }
-    m.appendChild(cT);
+    m.appendChild(cT); lastTileCard=cT;
+  }
+  if(lastTileCard && partial){
+    const n=document.createElement('div'); n.className='small muted'; n.style.marginTop='10px';
+    n.textContent='7d and 30d are averages over calendar days. (5/7) means 5 of those 7 days have a reading; charts leave a gap where a day is missing.';
+    lastTileCard.appendChild(n);
   }
 
   // ---- Analysis card ----
@@ -1129,7 +1214,7 @@ async function vHealth(m){
   const c4=document.createElement('div'); c4.className='card';
   const oura=S.profile.oura, ah=S.profile.apple_health;
   c4.innerHTML='<h2>Devices</h2><div class="small">'+
-    (oura && oura.token
+    (oura && oura.connected
       ? '<span class="chip accent">Oura connected</span> Sleep, readiness, HRV, resting HR, respiratory rate, activity & steps sync automatically twice a day'+(oura.last_sync?' — last sync '+new Date(oura.last_sync).toLocaleString([], {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'}):'')+'.'
       : 'Oura isn\'t connected yet — tell Claude: <em>"connect my Oura ring"</em> (needs a free personal access token).')+
     (ah && ah.last_ingest
@@ -1184,12 +1269,17 @@ function healthForm(kind){
   };
   f.innerHTML='<div style="margin-top:12px">'+forms[kind]+'<button class="btn small" id="hf-go" style="margin-top:10px">Save '+kind+'</button></div>';
   $('#hf-go').onclick=async ()=>{
-    const v=parseFloat($('#hf-b').value); if(isNaN(v)){ toast('Enter a number'); return; }
+    const LIMITS={workout:[1,600,'minutes'], sleep:[0.5,24,'hours'], weight:[50,700,'lb'], steps:[0,100000,'steps']};
+    const [lo,hi,unit]=LIMITS[kind];
+    const v=parseFloat($('#hf-b').value);
+    if(isNaN(v) || v<lo || v>hi){ toast('Enter '+unit+' between '+lo+' and '+hi.toLocaleString()); return; }
+    const btn=$('#hf-go'); if(btn.disabled) return; btn.disabled=true;
     const rec={metric:kind==='sleep'?'sleep_hours':kind, value:v, source:'self'};
     if(kind==='workout'){ rec.unit='min'; rec.details={type:$('#hf-a').value.trim()||'workout', intensity:$('#hf-c').value}; }
     if(kind==='sleep'){ rec.unit='hours'; rec.details={quality:Number($('#hf-c').value)}; }
     if(kind==='weight') rec.unit='lb';
-    await q(sb.from('health_logs').insert(rec),'Log'); render(); toast('Logged');
+    try{ await q(sb.from('health_logs').insert(rec),'Log'); toast('Logged'); render(); }
+    catch(e){ btn.disabled=false; }   // entry stays in the form so it can be retried
   };
 }
 
@@ -1280,7 +1370,9 @@ async function vExercise(m){
       '<label>Stand (hours)</label><input id="rg-st" type="number" inputmode="numeric" value="'+goals.stand+'">'+
       '<button class="btn" id="rg-save" style="width:100%; margin-top:16px">Save</button>');
     $('#rg-save').onclick=async ()=>{
-      const v={move:+$('#rg-move').value||RING_DEFAULTS.move, exercise:+$('#rg-ex').value||RING_DEFAULTS.exercise, stand:+$('#rg-st').value||RING_DEFAULTS.stand};
+      const v={move:Math.round(+$('#rg-move').value), exercise:Math.round(+$('#rg-ex').value), stand:Math.round(+$('#rg-st').value)};
+      const RG=[['move',50,3000,'Move'],['exercise',5,300,'Exercise'],['stand',1,24,'Stand']];
+      for(const [k,lo,hi,name] of RG) if(!(v[k]>=lo && v[k]<=hi)){ toast(name+' goal must be between '+lo+' and '+hi); return; }
       await q(sb.from('user_profile').upsert({key:'ring_goals', value:v, updated_at:new Date().toISOString()}),'Save goals');
       S.profile.ring_goals=v; closeModal(); toast('Ring goals updated'); render();
     };
@@ -1458,11 +1550,19 @@ async function vReflect(m){
     gc.innerHTML+='<div class="small muted" style="margin-bottom:8px">Before bed: three things from today you\'re grateful for.</div>'+
       '<input class="gr-i" placeholder="1."><input class="gr-i" placeholder="2." style="margin-top:8px"><input class="gr-i" placeholder="3." style="margin-top:8px">'+
       '<button class="btn small" id="gr-go" style="margin-top:10px">Save tonight\'s three</button>';
-    gc.querySelector('#gr-go').onclick=async ()=>{
+    const gKey=i=>'grat.'+todayStr()+'.'+i;
+    try{ Object.keys(localStorage).filter(k=>k.startsWith(DRAFT_PREFIX+'grat.') && !k.startsWith(DRAFT_PREFIX+'grat.'+todayStr())).forEach(k=>localStorage.removeItem(k)); }catch(e){}
+    gc.querySelectorAll('.gr-i').forEach((el,i)=>bindDraft(el,gKey(i)));
+    const gb=gc.querySelector('#gr-go');
+    gb.onclick=async ()=>{
       const items=[...gc.querySelectorAll('.gr-i')].map(i=>i.value.trim()).filter(Boolean);
       if(!items.length){ toast('Write at least one'); return; }
-      await q(sb.from('gratitude_logs').upsert({entry_date:todayStr(), items}, {onConflict:'entry_date'}),'Save gratitude');
-      render(); toast('Saved — sleep well');
+      if(gb.disabled) return; gb.disabled=true;
+      try{
+        await q(sb.from('gratitude_logs').upsert({entry_date:todayStr(), items}, {onConflict:'entry_date'}),'Save gratitude');
+        [0,1,2].forEach(i=>setDraft(gKey(i),''));
+        toast('Saved — sleep well'); render();   // an unfinished reflection below is restored from its draft
+      }catch(e){ gb.disabled=false; }
     };
   }
   m.appendChild(gc);
@@ -1474,12 +1574,21 @@ async function vReflect(m){
     '<div class="row" style="margin-top:10px"><div class="mood" id="rf-mood">'+[1,2,3,4,5].map(i=>'<button data-m="'+i+'" aria-label="Mood '+i+'">'+['😞','😕','😐','🙂','😄'][i-1]+'</button>').join('')+'</div>'+
     '<button class="btn small" id="rf-go" style="margin-left:auto">Save</button></div>';
   m.appendChild(c1);
-  let mood=null;
-  c1.querySelectorAll('#rf-mood button').forEach(b=>b.onclick=()=>{ mood=Number(b.dataset.m); c1.querySelectorAll('#rf-mood button').forEach(x=>x.classList.toggle('on', x===b)); });
+  // Unsaved reflection text and mood survive a re-render, a tab switch or a reload until Save succeeds.
+  bindDraft($('#rf-text'),'reflect.text');
+  let mood=Number(getDraft('reflect.mood'))||null;
+  const paintMood=()=>c1.querySelectorAll('#rf-mood button').forEach(x=>{ const on=Number(x.dataset.m)===mood; x.classList.toggle('on',on); x.setAttribute('aria-pressed', on?'true':'false'); });
+  paintMood();
+  c1.querySelectorAll('#rf-mood button').forEach(b=>b.onclick=()=>{ mood=Number(b.dataset.m); setDraft('reflect.mood',mood); paintMood(); });
   $('#rf-go').onclick=async ()=>{
     const text=$('#rf-text').value.trim();
     if(!text && !mood){ toast('Write something or pick a mood'); return; }
-    await q(sb.from('reflections').insert({prompt:PROMPTS[dayIdx], content_md:text||null, mood}),'Save'); render(); toast('Saved');
+    const rb=$('#rf-go'); if(rb.disabled) return; rb.disabled=true;
+    try{
+      await q(sb.from('reflections').insert({prompt:PROMPTS[dayIdx], content_md:text||null, mood}),'Save');
+      setDraft('reflect.text',''); setDraft('reflect.mood',null);
+      toast('Saved'); render();
+    }catch(e){ rb.disabled=false; }
   };
 
   const c2=document.createElement('div'); c2.className='card';
@@ -1606,11 +1715,11 @@ async function vCoach(m){
 // ------- modal & settings -------
 function openModal(html){ $('#modal').innerHTML=html; $('#modal-bg').classList.add('on'); }
 function closeModal(){
+  // A live transcript is only let go after a confirmed save: every way out of the voice modal goes through saveLive().
+  if(liveLog.some(l=>l.who==='me')){ saveLive(); return; }
+  const mt=document.getElementById('mic-text');
+  if(mt && mt.value.trim() && $('#modal-bg').classList.contains('on') && !confirm('Discard this transcript? It has not been saved.')) return;
   stopVoice();
-  if(livePC && liveLog.some(l=>l.who==='me')){
-    const t=liveTranscript(liveLog.slice()); liveLog=[];
-    sb.from('voice_captures').insert({transcript:t}).then(()=>{ toast('Captured'); });
-  }
   liveCleanup();
   $('#modal-bg').classList.remove('on');
 }
@@ -1622,7 +1731,7 @@ function stopVoice(){
   if(recogRef){ try{ recogRef.stop(); }catch(e){} recogRef=null; }
   const mb=document.getElementById('mic-big'); if(mb) mb.classList.remove('listening');
 }
-function basicVoiceModal(){
+function basicVoiceModal(prefill){
   openModal('<h3>Voice capture</h3><div class="small muted" style="margin-bottom:6px">Talk through tasks, projects, changes — completely free-form. Claude parses it into the right projects (checks every couple of hours, or ask it to process now).</div>'+
     '<button id="mic-big" aria-label="Start or stop listening"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 15a4 4 0 0 0 4-4V6a4 4 0 1 0-8 0v5a4 4 0 0 0 4 4z"/><path d="M19 11a7 7 0 0 1-14 0M12 18v3M9 21h6"/></svg></button>'+
     '<div id="mic-status" class="small muted" style="text-align:center; min-height:18px">Tap the mic to start</div>'+
@@ -1632,6 +1741,7 @@ function basicVoiceModal(){
     '<button class="btn" id="mic-save" style="width:100%; margin-top:12px">Save for processing</button>');
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   const micBtn=$('#mic-big'), st=$('#mic-status'), interim=$('#mic-interim'), ta=$('#mic-text');
+  if(typeof prefill==='string' && prefill) ta.value=prefill;
   if(!SR){
     st.textContent='Live transcription isn\'t supported in this browser — use your keyboard\'s dictation mic in the box below.';
     micBtn.disabled=true;
@@ -1666,7 +1776,9 @@ function basicVoiceModal(){
   $('#mic-save').onclick=async ()=>{
     const v=ta.value.trim(); if(!v){ toast('Nothing to save yet'); return; }
     stopVoice();
-    await q(sb.from('voice_captures').insert({transcript:v}),'Save capture');
+    try{ await q(sb.from('voice_captures').insert({transcript:v}),'Save capture'); }
+    catch(e){ st.textContent='Save failed. Your text is still in the box; check the connection and try again.'; return; }
+    ta.value='';
     closeModal(); toast('Captured — Claude will parse this into your projects');
     if(S.view==='today') render();
   };
@@ -1688,7 +1800,12 @@ function renderLiveLog(){
 function liveTranscript(entries){
   return entries.map(l=>(l.who==='me'?'Me: ':'Capture assistant: ')+l.text).join('\n');
 }
+let liveSaving=false;
 async function saveLive(){
+  if(liveSaving) return; liveSaving=true;
+  try{ await saveLiveInner(); } finally { liveSaving=false; }
+}
+async function saveLiveInner(){
   const entries=liveLog.slice(); liveLog=[];
   liveCleanup();
   if(!entries.some(l=>l.who==='me')){ closeModal(); toast('Nothing captured'); return; }
@@ -1696,7 +1813,15 @@ async function saveLive(){
     await q(sb.from('voice_captures').insert({transcript:liveTranscript(entries)}),'Save capture');
   }catch(e){
     liveLog=entries; renderLiveLog();
-    const st=document.getElementById('mic-status'); if(st) st.textContent='Save failed — check connection and tap End & save again.';
+    const st=document.getElementById('mic-status');
+    if(st){
+      st.innerHTML='Save failed. Your transcript is kept below. Check the connection and tap End & save again.<br>'+
+        '<button class="small" id="mic-copy" style="color:var(--accent); margin:6px 8px 0 0">Copy transcript</button>'+
+        '<button class="small" id="mic-discard" style="color:var(--bad); margin-top:6px">Discard</button>';
+      st.querySelector('#mic-copy').onclick=()=>{ const t=liveTranscript(liveLog); (navigator.clipboard? navigator.clipboard.writeText(t) : Promise.reject()).then(()=>toast('Transcript copied'), ()=>toast('Copy failed. Select the text below instead.')); };
+      st.querySelector('#mic-discard').onclick=()=>{ if(confirm('Discard this transcript? It has not been saved.')){ liveLog=[]; closeModal(); } };
+    }
+    const sv=document.getElementById('mic-save'); if(sv) sv.style.display='block';
     return;
   }
   closeModal(); toast('Captured — Claude will parse this into your projects');
@@ -1751,7 +1876,8 @@ function voiceModal(){
     '<button class="small" id="mic-basic" style="color:var(--accent); display:block; margin:10px auto 0">Use basic dictation instead</button>');
   $('#mic-big').onclick=()=>{ if(!livePC) startLive(); };
   $('#mic-save').onclick=saveLive;
-  $('#mic-basic').onclick=()=>{ liveCleanup(); liveLog=[]; basicVoiceModal(); };
+  // Switching modes carries what was already said into the dictation box, so nothing is dropped.
+  $('#mic-basic').onclick=()=>{ const carried=liveLog.some(l=>l.who==='me') ? liveTranscript(liveLog) : ''; liveCleanup(); liveLog=[]; basicVoiceModal(carried); };
 }
 $('#fab').onclick=voiceModal;
 $('#modal-bg').addEventListener('click', e=>{ if(e.target.id==='modal-bg') closeModal(); });
@@ -1797,7 +1923,7 @@ $('#gear').onclick=()=>{
     const {error}=await sb.auth.updateUser({password:pw});
     if(error) toast('Failed: '+error.message); else { toast('Password changed'); closeModal(); }
   };
-  $('#st-out').onclick=async ()=>{ await sb.auth.signOut(); location.reload(); };
+  $('#st-out').onclick=async ()=>{ clearDrafts(); await sb.auth.signOut(); location.reload(); };
 };
 
 // ------- boot -------
