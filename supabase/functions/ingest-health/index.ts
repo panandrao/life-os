@@ -1,7 +1,8 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
-// The real key lives only in the deployed function (this repo is public). Replace before deploying from here.
-const KEY = "REPLACE_WITH_INGEST_KEY";
+// Shared key, read from the INGEST_KEY function secret (Project Settings > Edge Functions > Secrets).
+// Never hardcode it: this repo is public. If the secret is missing, every call is rejected.
+const KEY = Deno.env.get("INGEST_KEY");
 
 function j(o: unknown, s = 200) {
   return new Response(JSON.stringify(o), { status: s, headers: { "Content-Type": "application/json" } });
@@ -56,7 +57,7 @@ const SLEEP_NAMES = new Set(["sleep_analysis", "sleep"]);
 
 Deno.serve(async (req) => {
   const url = new URL(req.url);
-  if (url.searchParams.get("key") !== KEY) return j({ error: "unauthorized" }, 401);
+  if (!KEY || url.searchParams.get("key") !== KEY) return j({ error: "unauthorized" }, 401);
   if (req.method !== "POST") return j({ status: "ready", hint: "POST Health Auto Export JSON here" });
 
   let body: any;
