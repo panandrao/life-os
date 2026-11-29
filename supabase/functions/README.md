@@ -10,8 +10,8 @@ Supabase login, as noted below).
 | `ingest-health`, `oura-sync` | Health data into `health_logs` (below) | No: keys come from function secrets |
 | `ai-work-sync` | AI work card on Today | No: token is stored as a hash in the database |
 | `sb-index-sync` | Second Brain index | No: token is stored as a hash in the database |
-| `push-send` | Web push notifications | **Placeholders**: send key, VAPID key pair, contact email |
-| `voice-session` | Voice capture session | **Placeholders**: OpenAI API key, owner email |
+| `push-send` | Web push notifications | No: keys come from function secrets |
+| `voice-session` | Voice capture session | No: keys come from function secrets |
 | `vapid-gen` | One-off VAPID key generator | **Placeholder**: trigger key |
 | `app` | Retired stub | No |
 
@@ -26,16 +26,22 @@ Two functions feed `health_logs`. The app only reads that table.
 
 ## Keys live in Supabase secrets
 
-This repository is public, so no key is in the source. Each function reads its shared key from an
-edge function secret (Project Settings > Edge Functions > Secrets):
+This repository is public, so no key is in the source. These functions read their keys from edge function
+secrets (Project Settings > Edge Functions > Secrets):
 
 | Secret | Used by | Where the same value must also be |
 |---|---|---|
 | `INGEST_KEY` | `ingest-health` | the `key=` parameter of the Health Auto Export URL on the phone |
 | `OURA_SYNC_KEY` | `oura-sync` | the `key=` parameter in the `pg_cron` job commands (`oura-sync-early`, `oura-sync-midday`) |
+| `PUSH_SEND_KEY` | `push-send` | the `key=` parameter in the `pg_cron` job commands (`push-brief`, `push-gratitude`). It is 17 characters, starting `push-`. |
+| `VAPID_JWKS` | `push-send` | nowhere else, but it must be the key pair your phones subscribed with (its public half is in `index.html`). Save it as one line of JSON: `{"publicKey":{...},"privateKey":{...}}`. |
+| `OPENAI_API_KEY` | `voice-session` | your OpenAI account (revoke a key there if it is ever exposed) |
+| `OWNER_EMAIL` | `push-send`, `voice-session` | the email you log into the app with; `voice-session` allows only this account |
 
-If a secret is missing or does not match, the function answers 401 to every call (it fails closed), and
-ingestion stops until the values agree again. To rotate a key, set the new secret value and update the
+If a key secret is missing or does not match, the function answers 401 to every call (it fails closed), and
+the work it does stops until the values agree again. `push-send` and `voice-session` also check the rest of
+their configuration once a caller gets past the key or login check, and answer 500 naming the secret
+(never its value) that is missing or malformed. To rotate a key, set the new secret value and update the
 phone URL or the cron jobs in the same sitting. The function source never needs to change.
 
 ## Behavior worth knowing
@@ -97,18 +103,16 @@ supabase functions deploy ai-work-sync --no-verify-jwt --project-ref nfetfnkbsul
 
 ## Other functions
 
-Behavior below is read from the deployed source. The three marked "placeholders" are committed with their
-secrets removed, because this repository is public. They are otherwise as deployed, except that the email
-address and the key pair are pulled into named constants at the top of the file. Deploying them from here
-without putting the real values back would break them, so treat these copies as documentation until they are
-moved to function secrets (see `ingest-health` for the pattern).
+Behavior below is read from the deployed source. `vapid-gen` is the only function still committed with a
+placeholder (its trigger key), because it is a one-off utility; the real value lives only in the deployed
+function, so it is documentation until that is moved to a secret or the function is retired.
 
-- **`push-send`** (placeholders). Sends Web Push notifications to every row of `push_subscriptions` and
+- **`push-send`**. Sends Web Push notifications to every row of `push_subscriptions` and
   deletes subscriptions that answer 404 or 410. Called with `?key=` and a `mode`: `brief` (only if today's
   brief exists, in US Eastern time; the body is its first Focus bullet), `gratitude` (only if there is no
   gratitude entry for today) or, as a POST, a custom `{title, body, url, tag}`. `pg_cron` calls the first two
   daily. The VAPID key pair must stay the one the phones subscribed with, or pushes silently stop arriving.
-- **`voice-session`** (placeholders). Called by the app. It checks the caller's Supabase login belongs to the
+- **`voice-session`**. Called by the app. It checks the caller's Supabase login belongs to the
   owner, then asks OpenAI's Realtime API for a short-lived client secret and returns it, so the OpenAI key
   never reaches the browser. The prompt makes the voice assistant a recorder only: it acknowledges, asks at
   most one question and gives no advice. CORS is limited to the GitHub Pages origin.
