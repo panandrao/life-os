@@ -463,8 +463,13 @@ function md(src){
 const TRANSIENT_RE=/issued at future|jwt expired|PGRST301|PGRST303|Failed to fetch|NetworkError|Load failed|timeout/i;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function isTransient(err){ return TRANSIENT_RE.test(String((err&&(err.message||err.code))||'')); }
+// pendingQ / writeEpoch let the background refresh stand down while a save is in flight (or starts mid-fetch),
+// so a refetch can never overwrite a change the user just made.
+let pendingQ=0, writeEpoch=0, silentReads=false;
 async function q(promise, label){
-  const {data, error} = await promise;
+  pendingQ++; writeEpoch++;
+  let res; try{ res = await promise; } finally { pendingQ--; }
+  const {data, error} = res;
   if(error){ console.error(label, error); toast((label||'Request') + ' failed: ' + error.message); throw error; }
   return data;
 }
@@ -479,13 +484,13 @@ async function qf(factory, label){
     await sleep(900*(attempt+1));
     if(/issued at future|jwt|PGRST30/i.test(String(error.message||error.code||''))){ try{ await sb.auth.refreshSession(); }catch(e){} }
   }
-  console.error(label, lastErr); toast((label||'Request') + ' failed: ' + lastErr.message); throw lastErr;
+  console.error(label, lastErr); if(!silentReads) toast((label||'Request') + ' failed: ' + lastErr.message); throw lastErr;
 }
 
 // ------- state -------
 const S = { openNotes:new Set(), areas:[], projects:[], tasksOpen:[], profile:{}, view:'today', projDetail:null };
 
-async function loadCore(){
+async function fetchCore(){
   const [areas, projects, tasks, prof, ouraRows] = await Promise.all([
     qf(()=>sb.from('life_areas').select('*').order('sort_order'), 'Areas'),
     qf(()=>sb.from('projects').select('*').order('sort_order'), 'Projects'),
@@ -494,10 +499,12 @@ async function loadCore(){
     // Oura: only the sync status reaches the browser. The access token stays in the database for the sync function.
     sb.from('user_profile').select('key, last_sync:value->>last_sync').eq('key','oura').then(r=>r.data||[], ()=>[]),
   ]);
-  S.areas=areas; S.projects=projects; S.tasksOpen=tasks;
-  S.profile = Object.fromEntries(prof.map(r=>[r.key, r.value]));
-  if(ouraRows[0]) S.profile.oura={connected:true, last_sync:ouraRows[0].last_sync};
+  const profile = Object.fromEntries(prof.map(r=>[r.key, r.value]));
+  if(ouraRows[0]) profile.oura={connected:true, last_sync:ouraRows[0].last_sync};
+  return {areas, projects, tasks, profile};
 }
+function applyCore(c){ S.areas=c.areas; S.projects=c.projects; S.tasksOpen=c.tasks; S.profile=c.profile; }
+async function loadCore(){ applyCore(await fetchCore()); }
 const areaById = id => S.areas.find(a=>a.id===id);
 const projById = id => S.projects.find(p=>p.id===id);
 
@@ -767,6 +774,7 @@ function aiWorkCard(aw){
   return c;
 }
 async function vToday(m){
+  const mySeq=renderSeq;
   const results0 = await Promise.all([
     qf(()=>sb.from('daily_briefs').select('*').order('brief_date',{ascending:false}).limit(1), 'Brief'),
     qf(()=>sb.from('planning_notes').select('*').neq('status','archived').order('created_at',{ascending:false}).limit(5), 'Notes'),
@@ -779,6 +787,7 @@ async function vToday(m){
   const brief = briefs[0];
   const today = todayStr();
   const stale = brief && brief.brief_date !== today;
+  if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
 
   // ---- Header: greeting + one-line capture ----
@@ -970,6 +979,8 @@ async function vToday(m){
 
 // PROJECTS
 async function vProjects(m){
+  const mySeq=renderSeq;
+  if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
   // Every open task is reachable here, including ones with no project, date or star (Inbox).
   { const today=todayStr();
@@ -1038,6 +1049,7 @@ function newProjectModal(kind){
   };
 }
 async function vProject(m, pid){
+  const mySeq=renderSeq;
   const p=projById(pid); const a=areaById(p.area_id);
   // Open tasks are fetched on their own (no limit), so completed history can never push them out of view.
   const [openTasks, doneTasks, notes] = await Promise.all([
@@ -1045,6 +1057,7 @@ async function vProject(m, pid){
     qf(()=>sb.from('tasks').select('*').eq('project_id',pid).eq('status','done').order('completed_at',{ascending:false, nullsFirst:false}).limit(10), 'Completed tasks'),
     qf(()=>sb.from('coach_notes').select('*').eq('project_id',pid).neq('status','dismissed').order('created_at',{ascending:false}).limit(5), 'Notes'),
   ]);
+  if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
   const head=document.createElement('div'); head.className='card';
   head.innerHTML='<button class="small" style="color:var(--accent); margin-bottom:6px" id="back">‹ All projects</button>'+
@@ -1097,7 +1110,9 @@ const ONB_QS = [
   ['coaching','How should your coach talk to you — direct, encouraging, analytical? Anything else Claude should know about how you work best?'],
 ];
 async function vGoals(m){
+  const mySeq=renderSeq;
   const goals = await qf(()=>sb.from('goals').select('*').neq('status','dropped').order('created_at'), 'Goals');
+  if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
   const onboarded = S.profile.system_status?.onboarded || S.profile.onboarding_answers;
   const ob=document.createElement('div'); ob.className='card';
@@ -1240,6 +1255,7 @@ function sparkline(vals,color){
     '<circle cx="'+last[0]+'" cy="'+last[1]+'" r="2.3" fill="currentColor"/></svg>';
 }
 async function vHealth(m){
+  const mySeq=renderSeq;
   const today=todayStr();
   const since=new Date(Date.now()-34*864e5).toLocaleDateString('en-CA');
   const [logs, foods, pendingWO, labs] = await Promise.all([
@@ -1249,6 +1265,7 @@ async function vHealth(m){
     qf(()=>sb.from('lab_results').select('*').order('collected_on',{ascending:false}).order('created_at',{ascending:true}).limit(300), 'Labs'),
   ]);
   const haPending = pendingWO && pendingWO[0];
+  if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
 
   // Build date→metric map
@@ -1510,9 +1527,11 @@ function ringSVG(rings){
   return s+'</svg>';
 }
 async function vExercise(m){
+  const mySeq=renderSeq;
   const today=todayStr();
   const since=new Date(Date.now()-90*864e5).toLocaleDateString('en-CA');
   const logs=await qf(()=>sb.from('health_logs').select('*').gte('log_date',since).in('metric',['workout','exercise_min','active_energy','stand_hours','vo2_max']).order('log_date',{ascending:true}),'Exercise');
+  if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
   const goals={...RING_DEFAULTS, ...(S.profile.ring_goals||{})};
   const byDay={}, sessions=[];
@@ -1731,11 +1750,13 @@ const PROMPTS=[
   'What did your energy feel like today, and what shaped it?',
 ];
 async function vReflect(m){
+  const mySeq=renderSeq;
   const results = await Promise.all([
     qf(()=>sb.from('reflections').select('*').order('created_at',{ascending:false}).limit(10), 'Reflections'),
     qf(()=>sb.from('gratitude_logs').select('*').order('entry_date',{ascending:false}).limit(40), 'Gratitude'),
   ]);
   const entries=results[0], glogs=results[1];
+  if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
   const gToday=glogs.find(r=>r.entry_date===todayStr());
   const have=new Set(glogs.map(r=>r.entry_date));
@@ -1836,11 +1857,13 @@ async function vReflect(m){
 
 // COACH
 async function vCoach(m){
+  const mySeq=renderSeq;
   const [notes, inbox, wos] = await Promise.all([
     qf(()=>sb.from('coach_notes').select('*').neq('status','dismissed').order('created_at',{ascending:false}).limit(20), 'Coach notes'),
     qf(()=>sb.from('claude_inbox').select('*').order('created_at',{ascending:false}).limit(10), 'Inbox'),
     qf(()=>sb.from('work_orders').select('*').neq('status','archived').order('created_at',{ascending:false}).limit(8), 'Work orders'),
   ]);
+  if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
 
   // Work orders: delegate real production work
@@ -2133,6 +2156,51 @@ function setHeader(){
   const now=new Date();
   $('#hdr-date').textContent = now.toLocaleDateString('en-US',{weekday:'long', month:'long', day:'numeric', year:'numeric'});
 }
+// Keeps the data and the date current without disturbing what you're doing. It refreshes quietly when you come back to the
+// app after a while, when the date rolls over, or when the connection returns, and waits while a save is running or you
+// have typed something that isn't saved. Failures are silent and the old content stays.
+let loadedDate=todayStr(), lastSync=Date.now(), hiddenAt=null, needRefresh=false, refreshing=false;
+function userBusy(){
+  if(pendingQ>0) return true;
+  if($('#modal-bg').classList.contains('on')) return true;
+  const draftBound=new Set(['cap-task','cap-note','rf-text']);
+  for(const el of document.querySelectorAll('#main input, #main textarea')){
+    if(el.type==='search'||el.type==='date'||el.type==='checkbox'||el.type==='radio') continue;
+    if(draftBound.has(el.id) || el.classList.contains('gr-i')) continue;   // restored from a saved draft after the refresh
+    if((el.value||'').trim()) return true;
+  }
+  return false;
+}
+async function refreshNow(){
+  if(refreshing || document.visibilityState==='hidden') return;
+  if(userBusy()){ needRefresh=true; return; }
+  refreshing=true; silentReads=true;
+  try{
+    const epoch=writeEpoch;
+    const core=await fetchCore();
+    if(epoch!==writeEpoch || userBusy()){ needRefresh=true; return; }   // something was saved or typed meanwhile
+    applyCore(core); lastSync=Date.now(); needRefresh=false;
+    if(todayStr()!==loadedDate){ loadedDate=todayStr(); setHeader(); }
+    await render();
+  }catch(e){ needRefresh=true; }
+  finally{ silentReads=false; refreshing=false; }
+}
+function initAutoRefresh(){
+  const STALE_MS=2*60*1000;
+  document.addEventListener('visibilitychange', ()=>{
+    if(document.visibilityState==='hidden'){ hiddenAt=Date.now(); return; }
+    if((hiddenAt && Date.now()-hiddenAt>=STALE_MS) || todayStr()!==loadedDate){ needRefresh=true; refreshNow(); }
+    hiddenAt=null;
+  });
+  window.addEventListener('pageshow', e=>{ if(e.persisted){ needRefresh=true; refreshNow(); } });
+  window.addEventListener('online', ()=>{ if(Date.now()-lastSync>=STALE_MS){ needRefresh=true; refreshNow(); } });
+  // Every 30 seconds: catch midnight in a tab that stays open, and retry a refresh that was waiting on a save or draft.
+  setInterval(()=>{
+    if(document.visibilityState!=='visible') return;
+    if(todayStr()!==loadedDate) needRefresh=true;
+    if(needRefresh) refreshNow();
+  }, 30000);
+}
 async function start(){
   const { data:{ session } } = await sb.auth.getSession();
   if(!session){
@@ -2159,6 +2227,7 @@ async function start(){
   }
   const h=location.hash.replace('#','');
   setTab(TABS.some(t=>t[0]===h)?h:'today');
+  initAutoRefresh();
 }
 if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(()=>{}); }
 start();
