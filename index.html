@@ -353,6 +353,10 @@ details.fold[open] > summary h2::after{content:'▴'}
 .task .star-btn.on{opacity:1; color:var(--amber)}
 .task .star-btn.on svg{fill:currentColor}
 .task.starred .t > div:first-child{font-weight:600}
+.task .notes-toggle{display:block; color:var(--muted); font-size:12.5px; padding:6px 0 4px; min-height:32px; text-align:left}
+.task .notes-toggle:hover,.task .notes-toggle:focus-visible{color:var(--accent); text-decoration:underline}
+.task .notes-body{white-space:pre-wrap; overflow-wrap:anywhere; padding:2px 0 6px; line-height:1.5}
+.task .notes-body[hidden]{display:none}
 .task.starred.done .t > div:first-child{font-weight:400}
 
 /* Health metric tiles + sparklines */
@@ -459,8 +463,13 @@ function md(src){
 const TRANSIENT_RE=/issued at future|jwt expired|PGRST301|PGRST303|Failed to fetch|NetworkError|Load failed|timeout/i;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function isTransient(err){ return TRANSIENT_RE.test(String((err&&(err.message||err.code))||'')); }
+// pendingQ / writeEpoch let the background refresh stand down while a save is in flight (or starts mid-fetch),
+// so a refetch can never overwrite a change the user just made.
+let pendingQ=0, writeEpoch=0, silentReads=false;
 async function q(promise, label){
-  const {data, error} = await promise;
+  pendingQ++; writeEpoch++;
+  let res; try{ res = await promise; } finally { pendingQ--; }
+  const {data, error} = res;
   if(error){ console.error(label, error); toast((label||'Request') + ' failed: ' + error.message); throw error; }
   return data;
 }
@@ -475,13 +484,13 @@ async function qf(factory, label){
     await sleep(900*(attempt+1));
     if(/issued at future|jwt|PGRST30/i.test(String(error.message||error.code||''))){ try{ await sb.auth.refreshSession(); }catch(e){} }
   }
-  console.error(label, lastErr); toast((label||'Request') + ' failed: ' + lastErr.message); throw lastErr;
+  console.error(label, lastErr); if(!silentReads) toast((label||'Request') + ' failed: ' + lastErr.message); throw lastErr;
 }
 
 // ------- state -------
-const S = { areas:[], projects:[], tasksOpen:[], profile:{}, view:'today', projDetail:null };
+const S = { openNotes:new Set(), areas:[], projects:[], tasksOpen:[], profile:{}, view:'today', projDetail:null };
 
-async function loadCore(){
+async function fetchCore(){
   const [areas, projects, tasks, prof, ouraRows] = await Promise.all([
     qf(()=>sb.from('life_areas').select('*').order('sort_order'), 'Areas'),
     qf(()=>sb.from('projects').select('*').order('sort_order'), 'Projects'),
@@ -490,10 +499,12 @@ async function loadCore(){
     // Oura: only the sync status reaches the browser. The access token stays in the database for the sync function.
     sb.from('user_profile').select('key, last_sync:value->>last_sync').eq('key','oura').then(r=>r.data||[], ()=>[]),
   ]);
-  S.areas=areas; S.projects=projects; S.tasksOpen=tasks;
-  S.profile = Object.fromEntries(prof.map(r=>[r.key, r.value]));
-  if(ouraRows[0]) S.profile.oura={connected:true, last_sync:ouraRows[0].last_sync};
+  const profile = Object.fromEntries(prof.map(r=>[r.key, r.value]));
+  if(ouraRows[0]) profile.oura={connected:true, last_sync:ouraRows[0].last_sync};
+  return {areas, projects, tasks, profile};
 }
+function applyCore(c){ S.areas=c.areas; S.projects=c.projects; S.tasksOpen=c.tasks; S.profile=c.profile; }
+async function loadCore(){ applyCore(await fetchCore()); }
 const areaById = id => S.areas.find(a=>a.id===id);
 const projById = id => S.projects.find(p=>p.id===id);
 
@@ -555,9 +566,19 @@ function taskRow(t, showProj=true){
   if(t.source && t.source!=='manual') meta.push('<span class="chip">'+esc(t.source)+'</span>');
   div.innerHTML = '<span class="box" aria-hidden="true">✓</span><div class="t"><div>'+esc(t.title)+'</div>'+
     (meta.length?'<div class="meta">'+meta.join('')+'</div>':'')+
-    (t.notes?'<div class="small muted">'+esc(t.notes)+'</div>':'')+'</div>'+
+    (t.notes?'<button class="notes-toggle" aria-expanded="false"></button><div class="notes-body small muted" hidden>'+esc(t.notes)+'</div>':'')+'</div>'+
     '<button class="star-btn'+(t.starred?' on':'')+'" aria-pressed="'+(t.starred?'true':'false')+'" aria-label="Star: put at top of today" title="'+(t.starred?'Unstar':'Star — top of the list')+'">'+STAR_SVG+'</button>'+
     '<button class="edit-btn" aria-label="Edit task" title="Edit"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>';
+  // Notes stay collapsed under the title; the toggle opens them. Open/closed is remembered per task across refreshes.
+  const nt=div.querySelector('.notes-toggle');
+  if(nt){
+    const nb=div.querySelector('.notes-body');
+    const setNotes=on=>{ nb.hidden=!on; nt.textContent=on?'Hide notes ▴':'Notes ▾'; nt.setAttribute('aria-expanded', on?'true':'false'); on? S.openNotes.add(t.id) : S.openNotes.delete(t.id); };
+    setNotes(S.openNotes.has(t.id));
+    nt.onclick=e=>{ e.stopPropagation(); setNotes(nb.hidden); };
+    nt.addEventListener('keydown', e=>{ e.stopPropagation(); });
+    nt.addEventListener('touchstart', e=>{ e.stopPropagation(); }, {passive:true});
+  }
   const editBtn=div.querySelector('.edit-btn');
   editBtn.onclick=(e)=>{ e.stopPropagation(); editTaskModal(t); };
   editBtn.addEventListener('keydown', e=>{ e.stopPropagation(); });
@@ -597,6 +618,7 @@ function taskRow(t, showProj=true){
       await q(sb.from('tasks').update({status:t.status, completed_at: done?new Date().toISOString():null, updated_at:new Date().toISOString()}).eq('id',t.id),'Update task');
       if(done){ S.tasksOpen = S.tasksOpen.filter(x=>x.id!==t.id); toast('Done ✓ — tap again to undo'); }
       else { if(!S.tasksOpen.some(x=>x.id===t.id)) S.tasksOpen.push(t); toast('Back to open'); }
+      if(S.syncCounts) S.syncCounts();   // counters update in place; the list itself is left alone so you can still undo
     }catch(e){
       t.status = done?'todo':'done';
       div.classList.toggle('done', t.status==='done');
@@ -753,6 +775,7 @@ function aiWorkCard(aw){
   return c;
 }
 async function vToday(m){
+  const mySeq=renderSeq;
   const results0 = await Promise.all([
     qf(()=>sb.from('daily_briefs').select('*').order('brief_date',{ascending:false}).limit(1), 'Brief'),
     qf(()=>sb.from('planning_notes').select('*').neq('status','archived').order('created_at',{ascending:false}).limit(5), 'Notes'),
@@ -765,6 +788,7 @@ async function vToday(m){
   const brief = briefs[0];
   const today = todayStr();
   const stale = brief && brief.brief_date !== today;
+  if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
 
   // ---- Header: greeting + one-line capture ----
@@ -788,6 +812,10 @@ async function vToday(m){
       (inboxCount?'<button class="stat" id="st-inbox" title="Tasks with no project and no date"><strong>'+inboxCount+'</strong> in inbox ›</button>':'')+
       '<span class="stat"><strong>'+doneWeek+'</strong> done in the last 7 days</span></div>';
   m.appendChild(hero);
+  S.syncCounts=()=>{
+    const o=hero.querySelector('#st-open strong'); if(o) o.textContent=S.tasksOpen.length;
+    const ibb=hero.querySelector('#st-inbox'); if(ibb){ const n=S.tasksOpen.filter(isInbox).length; ibb.querySelector('strong').textContent=n; ibb.hidden=!n; }
+  };
   const goTasks=f=>{ S.taskFilter=f; S.taskQuery=''; location.hash='projects'; };
   hero.querySelector('#st-open').onclick=()=>goTasks('all');
   const ib=hero.querySelector('#st-inbox'); if(ib) ib.onclick=()=>goTasks('inbox');
@@ -956,6 +984,8 @@ async function vToday(m){
 
 // PROJECTS
 async function vProjects(m){
+  const mySeq=renderSeq;
+  if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
   // Every open task is reachable here, including ones with no project, date or star (Inbox).
   { const today=todayStr();
@@ -981,6 +1011,10 @@ async function vProjects(m){
       for(const t of rows) list.appendChild(taskRow(t));
     };
     tc.querySelectorAll('.tfilters .chip').forEach(b=>b.onclick=()=>{ S.taskFilter=b.dataset.f; draw(); });
+    S.syncCounts=()=>{
+      tc.querySelectorAll('.tfilters .chip').forEach(b=>{ const f=FILTERS.find(x=>x[0]===b.dataset.f); b.textContent=f[1]+' '+S.tasksOpen.filter(f[2]).length; });
+      document.querySelectorAll('button.proj[data-pid]').forEach(b=>{ const c=b.querySelector('.open-n'); if(c) c.textContent=S.tasksOpen.filter(t=>t.project_id===b.dataset.pid).length+' open'; });
+    };
     search.addEventListener('input', ()=>{ S.taskQuery=search.value; draw(); });
     draw();
     m.appendChild(tc);
@@ -999,7 +1033,8 @@ async function vProjects(m){
         const b=document.createElement('button'); b.className='proj';
         b.innerHTML='<span class="dot" style="background:'+esc(a.color||'#888')+'"></span><span class="n">'+esc(p.name)+'</span>'+
           (p.status!=='active'?'<span class="chip">'+esc(p.status)+'</span>':'')+
-          '<span class="chip">'+(openByProj[p.id]||0)+' open</span>';
+          '<span class="chip open-n">'+(openByProj[p.id]||0)+' open</span>';
+        b.dataset.pid=p.id;
         b.onclick=()=>{ S.projDetail=p.id; render(); };
         card.appendChild(b);
       }
@@ -1024,6 +1059,7 @@ function newProjectModal(kind){
   };
 }
 async function vProject(m, pid){
+  const mySeq=renderSeq;
   const p=projById(pid); const a=areaById(p.area_id);
   // Open tasks are fetched on their own (no limit), so completed history can never push them out of view.
   const [openTasks, doneTasks, notes] = await Promise.all([
@@ -1031,6 +1067,7 @@ async function vProject(m, pid){
     qf(()=>sb.from('tasks').select('*').eq('project_id',pid).eq('status','done').order('completed_at',{ascending:false, nullsFirst:false}).limit(10), 'Completed tasks'),
     qf(()=>sb.from('coach_notes').select('*').eq('project_id',pid).neq('status','dismissed').order('created_at',{ascending:false}).limit(5), 'Notes'),
   ]);
+  if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
   const head=document.createElement('div'); head.className='card';
   head.innerHTML='<button class="small" style="color:var(--accent); margin-bottom:6px" id="back">‹ All projects</button>'+
@@ -1083,7 +1120,9 @@ const ONB_QS = [
   ['coaching','How should your coach talk to you — direct, encouraging, analytical? Anything else Claude should know about how you work best?'],
 ];
 async function vGoals(m){
+  const mySeq=renderSeq;
   const goals = await qf(()=>sb.from('goals').select('*').neq('status','dropped').order('created_at'), 'Goals');
+  if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
   const onboarded = S.profile.system_status?.onboarded || S.profile.onboarding_answers;
   const ob=document.createElement('div'); ob.className='card';
@@ -1226,6 +1265,7 @@ function sparkline(vals,color){
     '<circle cx="'+last[0]+'" cy="'+last[1]+'" r="2.3" fill="currentColor"/></svg>';
 }
 async function vHealth(m){
+  const mySeq=renderSeq;
   const today=todayStr();
   const since=new Date(Date.now()-34*864e5).toLocaleDateString('en-CA');
   const [logs, foods, pendingWO, labs] = await Promise.all([
@@ -1235,6 +1275,7 @@ async function vHealth(m){
     qf(()=>sb.from('lab_results').select('*').order('collected_on',{ascending:false}).order('created_at',{ascending:true}).limit(300), 'Labs'),
   ]);
   const haPending = pendingWO && pendingWO[0];
+  if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
 
   // Build date→metric map
@@ -1496,9 +1537,11 @@ function ringSVG(rings){
   return s+'</svg>';
 }
 async function vExercise(m){
+  const mySeq=renderSeq;
   const today=todayStr();
   const since=new Date(Date.now()-90*864e5).toLocaleDateString('en-CA');
   const logs=await qf(()=>sb.from('health_logs').select('*').gte('log_date',since).in('metric',['workout','exercise_min','active_energy','stand_hours','vo2_max']).order('log_date',{ascending:true}),'Exercise');
+  if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
   const goals={...RING_DEFAULTS, ...(S.profile.ring_goals||{})};
   const byDay={}, sessions=[];
@@ -1528,14 +1571,24 @@ async function vExercise(m){
       row.innerHTML='<div class="row"><span style="width:10px;height:10px;border-radius:50%;flex:none;background:'+rd.color+'"></span><strong>'+rd.name+'</strong><span class="small muted" style="margin-left:auto">arrives with your next phone sync</span></div>';
       leg.appendChild(row); continue;
     }
+    const usable=last30.filter(d=>val(d,rd.key)!=null).length;
     const met30=last30.filter(d=>met(d,rd)).length;
-    let streak=0; { let i=cal.length-1; if(!met(cal[i],rd)) i--; while(i>=0 && met(cal[i],rd)){ streak++; i--; } }
-    let best=0,run=0; for(const d of cal){ if(met(d,rd)){ run++; if(run>best)best=run; } else if(d!==today) run=0; }
+    // Days with no reading are unobserved, not failed: they neither extend nor break a streak (and are counted below).
+    let streak=0, gaps=0;
+    for(let i=cal.length-1;i>=0;i--){
+      const d=cal[i], v=val(d,rd.key);
+      if(v==null){ if(d!==today) gaps++; continue; }
+      if(met(d,rd)) streak++;
+      else if(d===today) continue;      // today is still in progress
+      else break;
+    }
+    if(streak===0) gaps=0;
+    let best=0,run=0; for(const d of cal){ const v=val(d,rd.key); if(v==null) continue; if(met(d,rd)){ run++; if(run>best)best=run; } else if(d!==today) run=0; }
     const tv=val(today,rd.key);
     row.innerHTML='<div class="row"><span style="width:10px;height:10px;border-radius:50%;flex:none;background:'+rd.color+'"></span><strong>'+rd.name+'</strong>'+
-      '<span class="mono small" style="margin-left:auto; font-variant-numeric:tabular-nums">'+(tv==null?'0':fmtI(tv))+' / '+goals[rd.gkey]+' '+rd.unit+'</span></div>'+
-      '<div class="small muted" style="margin-left:20px">closed '+met30+' of last 30 days'+
-      (streak>0?' · <span style="color:var(--good); font-weight:600">'+streak+'-day streak</span>':'')+
+      '<span class="mono small" style="margin-left:auto; font-variant-numeric:tabular-nums">'+(tv==null?'<span class="muted">awaiting sync</span> · goal '+goals[rd.gkey]+' '+rd.unit : fmtI(tv)+' / '+goals[rd.gkey]+' '+rd.unit)+'</span></div>'+
+      '<div class="small muted" style="margin-left:20px">closed '+met30+' of '+usable+' day'+(usable===1?'':'s')+' with data (last 30)'+
+      (streak>0?' · <span style="color:var(--good); font-weight:600">'+streak+'-day streak</span>'+(gaps?' <span title="Days without a reading are skipped, not counted as misses">('+gaps+' no-data day'+(gaps===1?'':'s')+' skipped)</span>':''):'')+
       (best>1?' · best '+best:'')+'</div>';
     leg.appendChild(row);
   }
@@ -1571,35 +1624,45 @@ async function vExercise(m){
   const tgt=plan.targets||{cardio:5, strength:2, flexibility:2};
   const c2=document.createElement('div'); c2.className='card';
   const wk=new Set(cal.slice(-7));
-  const wkSes=sessions.filter(s=>wk.has(s.log_date));
-  const wkMin=Math.round(wkSes.reduce((a,s)=>a+Number(s.value||0),0));
-  const wkKcal=Math.round(wkSes.reduce((a,s)=>a+(Number(s.details?.energy_kcal)||0),0));
-  const tally={cardio:0,strength:0,flexibility:0,other:0};
-  for(const s of wkSes) tally[wCat(s.details?.type)]++;
-  c2.innerHTML='<h2>Exercise sessions</h2>'+
-    '<div class="row" style="flex-wrap:wrap; gap:6px; margin-bottom:4px">'+
-      '<span class="chip accent">'+wkSes.length+' session'+(wkSes.length===1?'':'s')+' · last 7 days</span>'+
-      '<span class="chip">'+wkMin.toLocaleString()+' min</span>'+
-      (wkKcal?'<span class="chip">'+wkKcal.toLocaleString()+' kcal</span>':'')+'</div>'+
-    '<div class="small muted" style="margin-bottom:6px">vs plan: cardio '+tally.cardio+'/'+tgt.cardio+' · strength '+tally.strength+'/'+tgt.strength+' · stretch '+tally.flexibility+'/'+tgt.flexibility+'</div>';
+  const monStr=(()=>{ const t=new Date(today+'T12:00:00'); t.setDate(t.getDate()-((t.getDay()+6)%7)); return t.toLocaleDateString('en-CA'); })();
+  // A tap on the plan logs a manual workout. If the watch later records the same kind of session that day, the watch
+  // record wins and the manual one stops counting, so a day is never counted twice.
+  const isPlanCheck=x=>x.source==='self' && x.details?.from==='plan_check';
+  const covered=x=>isPlanCheck(x) && sessions.some(w=>w!==x && !isPlanCheck(w) && w.log_date===x.log_date && wCat(w.details?.type)===wCat(x.details?.type) && Number(w.value)>=10);
   const cutoff=cal[Math.max(0,cal.length-14)];
-  const recent=sessions.filter(s=>s.log_date>=cutoff)
-    .sort((a,b)=> a.log_date===b.log_date ? String(b.details?.start||'').localeCompare(String(a.details?.start||'')) : (a.log_date<b.log_date?1:-1));
-  if(!recent.length) c2.innerHTML+='<div class="empty">No sessions in the last two weeks. They arrive automatically from your watch, or log one below.</div>';
-  for(const s of recent){
-    const [cl,cc]=WCAT_CHIP[wCat(s.details?.type)];
-    const tm=String(s.details?.start||'').slice(11,16);
-    const d=document.createElement('div'); d.className='task';
-    d.innerHTML='<div class="t"><div>'+esc(s.details?.type||'Workout')+' <span class="chip '+cc+'">'+cl+'</span>'+(s.source==='self'?' <span class="chip">self</span>':'')+'</div>'+
-      '<div class="meta"><span class="small muted">'+fmtD(s.log_date)+(tm?' · '+tm:'')+'</span><span class="chip">'+Math.round(s.value)+' min</span>'+
-      (s.details?.energy_kcal?'<span class="chip">'+Math.round(s.details.energy_kcal)+' kcal</span>':'')+
-      (s.details?.avg_hr?'<span class="chip">'+Math.round(s.details.avg_hr)+' bpm avg</span>':'')+'</div></div>';
-    c2.appendChild(d);
-  }
+  c2.innerHTML='<h2>Exercise sessions</h2><div id="ex-sum"></div>';
   const ql=document.createElement('div');
   ql.innerHTML='<hr class="sep"><button class="btn ghost small" id="ex-addwo">+ Log a workout manually</button><div id="qform"></div>';
   c2.appendChild(ql);
   ql.querySelector('#ex-addwo').onclick=()=>healthForm('workout');
+  function paintSessions(){
+    const box=c2.querySelector('#ex-sum'); box.innerHTML='';
+    const counted=sessions.filter(x=>!covered(x));
+    const wkSes=counted.filter(x=>wk.has(x.log_date));
+    const wkMin=Math.round(wkSes.reduce((a,x)=>a+Number(x.value||0),0));
+    const wkKcal=Math.round(wkSes.reduce((a,x)=>a+(Number(x.details?.energy_kcal)||0),0));
+    const tally={cardio:0,strength:0,flexibility:0,other:0};
+    for(const x of counted) if(x.log_date>=monStr) tally[wCat(x.details?.type)]++;
+    box.innerHTML='<div class="row" style="flex-wrap:wrap; gap:6px; margin-bottom:4px">'+
+        '<span class="chip accent">'+wkSes.length+' session'+(wkSes.length===1?'':'s')+' · last 7 days</span>'+
+        '<span class="chip">'+wkMin.toLocaleString()+' min</span>'+
+        (wkKcal?'<span class="chip">'+wkKcal.toLocaleString()+' kcal</span>':'')+'</div>'+
+      '<div class="small muted" style="margin-bottom:6px">vs plan this week (since '+fmtD(monStr)+'): cardio '+tally.cardio+'/'+tgt.cardio+' · strength '+tally.strength+'/'+tgt.strength+' · stretch '+tally.flexibility+'/'+tgt.flexibility+'</div>';
+    const recent=sessions.filter(x=>x.log_date>=cutoff)
+      .sort((a,b)=> a.log_date===b.log_date ? String(b.details?.start||'').localeCompare(String(a.details?.start||'')) : (a.log_date<b.log_date?1:-1));
+    if(!recent.length) box.innerHTML+='<div class="empty">No sessions in the last two weeks. They arrive automatically from your watch, or log one below.</div>';
+    for(const x of recent){
+      const [cl,cc]=WCAT_CHIP[wCat(x.details?.type)];
+      const tm=String(x.details?.start||'').slice(11,16);
+      const d=document.createElement('div'); d.className='task'; if(covered(x)) d.style.opacity='.55';
+      d.innerHTML='<div class="t"><div>'+esc(x.details?.type||'Workout')+' <span class="chip '+cc+'">'+cl+'</span>'+(x.source==='self'?' <span class="chip">self</span>':'')+(covered(x)?' <span class="chip">covered by watch</span>':'')+'</div>'+
+        '<div class="meta"><span class="small muted">'+fmtD(x.log_date)+(tm?' · '+tm:'')+'</span><span class="chip">'+Math.round(x.value)+' min</span>'+
+        (x.details?.energy_kcal?'<span class="chip">'+Math.round(x.details.energy_kcal)+' kcal</span>':'')+
+        (x.details?.avg_hr?'<span class="chip">'+Math.round(x.details.avg_hr)+' bpm avg</span>':'')+'</div></div>';
+      box.appendChild(d);
+    }
+  }
+  paintSessions();
 
   // ---- Weekly plan (lives in user_profile.exercise_plan; Claude maintains it) ----
   const c3=document.createElement('div'); c3.className='card';
@@ -1607,7 +1670,7 @@ async function vExercise(m){
   if(plan.cardio_md || plan.strength_md || plan.flexibility_md || (Array.isArray(plan.schedule)&&plan.schedule.length)){
     // This week's checklist: watch-recorded workouts check themselves off; tap to log the rest.
     if(Array.isArray(plan.schedule)&&plan.schedule.length){
-      c3.innerHTML+='<div class="small muted" style="margin-bottom:4px">Tap a day to mark it done — workouts recorded on your watch check themselves off.</div>';
+      c3.innerHTML+='<div class="small muted" style="margin-bottom:4px">Tap a day to log it with the planned duration (tap again to undo). Workouts recorded on your watch check themselves off and replace a manual entry.</div>';
       const DOW=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
       const t=new Date(today+'T12:00:00');
       const mon=new Date(t); mon.setDate(t.getDate()-((t.getDay()+6)%7));
@@ -1618,33 +1681,49 @@ async function vExercise(m){
         const date=d.toLocaleDateString('en-CA');
         const cat=s.cat||wCat(s.plan);
         const future=date>today, isToday=date===today;
-        const manual=sessions.find(x=>x.log_date===date && x.source==='self' && x.details?.plan_slot===idx);
-        const auto=!manual && sessions.some(x=>x.log_date===date && wCat(x.details?.type)===cat && Number(x.value)>=10);
-        const done=!!manual||auto;
         const row=document.createElement('div');
-        row.className='task tappable planrow'+(done?' done':'');
         row.setAttribute('role','button'); row.tabIndex=0;
-        row.setAttribute('aria-label',(done?'Done: ':'Mark done: ')+(s.plan||''));
         if(future) row.style.opacity='.45';
         row.innerHTML='<span class="box" aria-hidden="true">✓</span><div class="t"><div>'+esc(s.plan||'')+'</div>'+
           '<div class="meta"><span class="small muted">'+esc(s.day||'')+' · '+fmtD(date)+'</span>'+
-          (isToday?'<span class="chip accent">today</span>':'')+
-          (auto?'<span class="chip">from your watch</span>':'')+'</div></div>';
+          (isToday?'<span class="chip accent">today</span>':'')+'<span class="pr-st"></span></div></div>';
+        // Done = you tapped it (manual) or the watch recorded the same kind of session that day (a suggestion that shows its session).
+        const stateOf=()=>{
+          const watch=sessions.find(x=>!isPlanCheck(x) && x.log_date===date && wCat(x.details?.type)===cat && Number(x.value)>=10) || null;
+          const manual=!watch ? sessions.find(x=>x.log_date===date && x.source==='self' && x.details?.plan_slot===idx) : null;
+          return {manual, watch};
+        };
+        const paint=()=>{
+          const {manual,watch}=stateOf(); const done=!!manual||!!watch;
+          row.className='task tappable planrow'+(done?' done':'');
+          row.setAttribute('aria-label',(done?'Done: ':'Mark done: ')+(s.plan||''));
+          row.querySelector('.pr-st').innerHTML = watch ? '<span class="chip">from your watch · '+esc(watch.details?.type||'Workout')+' '+Math.round(watch.value)+' min</span>'
+            : manual ? '<span class="chip">logged '+Math.round(manual.value)+' min</span>' : '';
+        };
+        paint();
         let busy=false;
         const tap=async ()=>{
-          if(busy) return; busy=true;
+          if(busy) return;
+          const {manual,watch}=stateOf();
+          if(future){ toast('That one\'s later this week'); return; }
+          if(watch){ toast('Already recorded by your watch ✓'); return; }
+          busy=true;
           try{
-            if(future){ toast('That one\'s later this week'); }
-            else if(auto){ toast('Already logged from your watch ✓'); }
-            else if(manual){
-              await q(sb.from('health_logs').delete().eq('id',manual.id),'Un-log');
-              toast('Unchecked'); render(); return;
+            if(manual){
+              // Undo: drop it on screen first, restore it if the delete fails.
+              sessions.splice(sessions.indexOf(manual),1); paint(); paintSessions();
+              try{ if(manual.id) await q(sb.from('health_logs').delete().eq('id',manual.id),'Un-log'); toast('Unchecked'); }
+              catch(e){ sessions.push(manual); paint(); paintSessions(); }
             } else {
               const mins=Number(s.min)||(cat==='cardio'?60:(cat==='flexibility'?20:25));
               const type=s.type||(cat==='cardio'?'Walk':(cat==='flexibility'?'Stretching':'Weight lifting'));
-              await q(sb.from('health_logs').insert({log_date:date, metric:'workout', value:mins, unit:'min', source:'self',
-                details:{type, intensity:'moderate', plan_slot:idx, plan_day:s.day, from:'plan_check'}}),'Log workout');
-              toast('Logged ✓ — tap again to undo'); render(); return;
+              const rec={log_date:date, metric:'workout', value:mins, unit:'min', source:'self', details:{type, intensity:'moderate', plan_slot:idx, plan_day:s.day, from:'plan_check'}};
+              const local={...rec, id:null}; sessions.push(local); paint(); paintSessions();
+              try{
+                const saved=await q(sb.from('health_logs').insert(rec).select().single(),'Log workout');
+                if(saved && saved.id) local.id=saved.id;
+                toast('Logged '+mins+' min ✓ — tap again to undo');
+              }catch(e){ sessions.splice(sessions.indexOf(local),1); paint(); paintSessions(); }
             }
           }finally{ busy=false; }
         };
@@ -1672,7 +1751,10 @@ async function vExercise(m){
   const cum=new Set(['exercise_min','active_energy','stand_hours','workout']);
   const exDays=Object.keys(byDay).sort();
   const dFor=k=>cum.has(k)? exDays.filter(d=>d<today) : exDays;
-  const ser=(k,n)=>{ const ds=dFor(k).slice(-n); return ds.map(d=>byDay[d][k]).filter(v=>v!=null); };
+  // Fixed calendar windows (ending yesterday for totals that accrue through the day); missing days stay gaps.
+  const winDays=(k,n)=>{ const end=new Date(today+'T12:00:00'); if(cum.has(k)) end.setDate(end.getDate()-1); const out=[]; for(let i=n-1;i>=0;i--){ const d=new Date(end); d.setDate(d.getDate()-i); out.push(d.toLocaleDateString('en-CA')); } return out; };
+  const win=(k,n)=>winDays(k,n).map(d=>{ const v=byDay[d]?.[k]; return v==null?null:v; });
+  const ser=(k,n)=>win(k,n).filter(v=>v!=null);
   const av=a=>a.length? a.reduce((x,y)=>x+y,0)/a.length : null;
   const lat=k=>{ const ds=dFor(k); for(let i=ds.length-1;i>=0;i--){ const v=byDay[ds[i]][k]; if(v!=null) return v; } return null; };
   const fmtN=(v,dec)=> v==null?'—' : (dec? (Math.round(v*10)/10).toLocaleString(undefined,{minimumFractionDigits:dec,maximumFractionDigits:dec}) : Math.round(v).toLocaleString());
@@ -1683,7 +1765,9 @@ async function vExercise(m){
   for(const key of ['exercise_min','active_energy','stand_hours','workout','vo2_max']){
     const cfg=HMETRICS[key]; const lv=lat(key); if(lv==null) continue;
     any=true;
-    const a7=av(ser(key,7)), a30=av(ser(key,30));
+    const s7=ser(key,7), s30=ser(key,30);
+    const a7=av(s7), a30=av(s30);
+    const cov=(n,tot)=> n>=tot ? '' : ' <span title="'+n+' of '+tot+' days have a reading">('+n+'/'+tot+')</span>';
     let cls='flat', arrow='→';
     if(a7!=null && a30!=null && Math.abs(a7-a30) > Math.abs(a30)*0.01){
       const up=a7>a30; arrow=up?'↑':'↓';
@@ -1692,8 +1776,8 @@ async function vExercise(m){
     const tile=document.createElement('div'); tile.className='mtile';
     tile.innerHTML='<div class="lab">'+cfg.label+'</div>'+
       '<div class="val">'+fmtN(lv,cfg.dec)+(cfg.unit?'<span class="u">'+cfg.unit+'</span>':'')+'</div>'+
-      sparkline(ser(key,14),SPARK_COLORS[ci++%3])+
-      '<div class="sub"><span class="delta '+cls+'">'+arrow+' 7d '+fmtN(a7,cfg.dec)+'</span><span>· 30d '+fmtN(a30,cfg.dec)+'</span></div>';
+      sparkline(win(key,14),SPARK_COLORS[ci++%3])+
+      '<div class="sub"><span class="delta '+cls+'">'+arrow+' 7d '+fmtN(a7,cfg.dec)+'</span>'+cov(s7.length,7)+'<span>· 30d '+fmtN(a30,cfg.dec)+'</span>'+cov(s30.length,30)+'</div>';
     grid.appendChild(tile);
   }
   if(any) m.appendChild(cT);
@@ -1717,11 +1801,13 @@ const PROMPTS=[
   'What did your energy feel like today, and what shaped it?',
 ];
 async function vReflect(m){
+  const mySeq=renderSeq;
   const results = await Promise.all([
     qf(()=>sb.from('reflections').select('*').order('created_at',{ascending:false}).limit(10), 'Reflections'),
     qf(()=>sb.from('gratitude_logs').select('*').order('entry_date',{ascending:false}).limit(40), 'Gratitude'),
   ]);
   const entries=results[0], glogs=results[1];
+  if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
   const gToday=glogs.find(r=>r.entry_date===todayStr());
   const have=new Set(glogs.map(r=>r.entry_date));
@@ -1822,11 +1908,13 @@ async function vReflect(m){
 
 // COACH
 async function vCoach(m){
+  const mySeq=renderSeq;
   const [notes, inbox, wos] = await Promise.all([
     qf(()=>sb.from('coach_notes').select('*').neq('status','dismissed').order('created_at',{ascending:false}).limit(20), 'Coach notes'),
     qf(()=>sb.from('claude_inbox').select('*').order('created_at',{ascending:false}).limit(10), 'Inbox'),
     qf(()=>sb.from('work_orders').select('*').neq('status','archived').order('created_at',{ascending:false}).limit(8), 'Work orders'),
   ]);
+  if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
 
   // Work orders: delegate real production work
@@ -2119,6 +2207,51 @@ function setHeader(){
   const now=new Date();
   $('#hdr-date').textContent = now.toLocaleDateString('en-US',{weekday:'long', month:'long', day:'numeric', year:'numeric'});
 }
+// Keeps the data and the date current without disturbing what you're doing. It refreshes quietly when you come back to the
+// app after a while, when the date rolls over, or when the connection returns, and waits while a save is running or you
+// have typed something that isn't saved. Failures are silent and the old content stays.
+let loadedDate=todayStr(), lastSync=Date.now(), hiddenAt=null, needRefresh=false, refreshing=false;
+function userBusy(){
+  if(pendingQ>0) return true;
+  if($('#modal-bg').classList.contains('on')) return true;
+  const draftBound=new Set(['cap-task','cap-note','rf-text']);
+  for(const el of document.querySelectorAll('#main input, #main textarea')){
+    if(el.type==='search'||el.type==='date'||el.type==='checkbox'||el.type==='radio') continue;
+    if(draftBound.has(el.id) || el.classList.contains('gr-i')) continue;   // restored from a saved draft after the refresh
+    if((el.value||'').trim()) return true;
+  }
+  return false;
+}
+async function refreshNow(){
+  if(refreshing || document.visibilityState==='hidden') return;
+  if(userBusy()){ needRefresh=true; return; }
+  refreshing=true; silentReads=true;
+  try{
+    const epoch=writeEpoch;
+    const core=await fetchCore();
+    if(epoch!==writeEpoch || userBusy()){ needRefresh=true; return; }   // something was saved or typed meanwhile
+    applyCore(core); lastSync=Date.now(); needRefresh=false;
+    if(todayStr()!==loadedDate){ loadedDate=todayStr(); setHeader(); }
+    await render();
+  }catch(e){ needRefresh=true; }
+  finally{ silentReads=false; refreshing=false; }
+}
+function initAutoRefresh(){
+  const STALE_MS=2*60*1000;
+  document.addEventListener('visibilitychange', ()=>{
+    if(document.visibilityState==='hidden'){ hiddenAt=Date.now(); return; }
+    if((hiddenAt && Date.now()-hiddenAt>=STALE_MS) || todayStr()!==loadedDate){ needRefresh=true; refreshNow(); }
+    hiddenAt=null;
+  });
+  window.addEventListener('pageshow', e=>{ if(e.persisted){ needRefresh=true; refreshNow(); } });
+  window.addEventListener('online', ()=>{ if(Date.now()-lastSync>=STALE_MS){ needRefresh=true; refreshNow(); } });
+  // Every 30 seconds: catch midnight in a tab that stays open, and retry a refresh that was waiting on a save or draft.
+  setInterval(()=>{
+    if(document.visibilityState!=='visible') return;
+    if(todayStr()!==loadedDate) needRefresh=true;
+    if(needRefresh) refreshNow();
+  }, 30000);
+}
 async function start(){
   const { data:{ session } } = await sb.auth.getSession();
   if(!session){
@@ -2145,6 +2278,7 @@ async function start(){
   }
   const h=location.hash.replace('#','');
   setTab(TABS.some(t=>t[0]===h)?h:'today');
+  initAutoRefresh();
 }
 if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(()=>{}); }
 start();
