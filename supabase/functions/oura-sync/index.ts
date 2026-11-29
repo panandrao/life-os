@@ -1,7 +1,8 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
-// The real key lives only in the deployed function (this repo is public). Replace before deploying from here.
-const SYNC_KEY = "REPLACE_WITH_OURA_SYNC_KEY";
+// Shared key, read from the OURA_SYNC_KEY function secret (Project Settings > Edge Functions > Secrets).
+// Never hardcode it: this repo is public. If the secret is missing, every call is rejected.
+const SYNC_KEY = Deno.env.get("OURA_SYNC_KEY");
 const METRICS = ["sleep_hours", "sleep_score", "readiness", "steps", "hrv", "resting_hr", "resp_rate", "total_sleep", "deep_sleep", "rem_sleep", "sleep_efficiency", "activity_score", "active_cal"];
 
 function json(o: unknown, s = 200) {
@@ -13,7 +14,7 @@ function json(o: unknown, s = 200) {
 
 Deno.serve(async (req) => {
   const url = new URL(req.url);
-  if (url.searchParams.get("key") !== SYNC_KEY) return json({ error: "unauthorized" }, 401);
+  if (!SYNC_KEY || url.searchParams.get("key") !== SYNC_KEY) return json({ error: "unauthorized" }, 401);
   // Default lookback is 14 days: the ring only uploads to Oura's cloud when the Oura app is opened,
   // so nights can arrive well after the fact. Re-syncing a window is idempotent (delete + insert).
   const days = Math.min(400, Math.max(2, parseInt(url.searchParams.get("days") || "14")));

@@ -9,15 +9,19 @@ authenticate with a shared key passed as `?key=...`.
 | `ingest-health` | Apple Watch / Apple Health via the Health Auto Export app (POST JSON) | the phone, on its export schedule | `health_logs` rows with `source = 'apple_watch'`, plus the `apple_health` row in `user_profile` |
 | `oura-sync` | Oura Cloud API v2, using the token stored in `user_profile` (`key = 'oura'`) | `pg_cron` at 09:30 and 15:00 UTC (`net.http_post`) | `health_logs` rows with `source = 'oura'`, plus sync status in the `oura` profile row |
 
-Deployed versions at the time of this commit: `ingest-health` v10, `oura-sync` v3.
+## Keys live in Supabase secrets
 
-## Keys are not in this repo
+This repository is public, so no key is in the source. Each function reads its shared key from an
+edge function secret (Project Settings > Edge Functions > Secrets):
 
-This repository is public, so the access keys are replaced with placeholders
-(`REPLACE_WITH_INGEST_KEY`, `REPLACE_WITH_OURA_SYNC_KEY`). The real values exist only in the deployed
-functions, the `pg_cron` job commands, and the Health Auto Export URL on the phone. Deploying this source
-as-is would lock those callers out (they would get 401), so put the real key back first. If a key is ever
-exposed, change it in all three places together.
+| Secret | Used by | Where the same value must also be |
+|---|---|---|
+| `INGEST_KEY` | `ingest-health` | the `key=` parameter of the Health Auto Export URL on the phone |
+| `OURA_SYNC_KEY` | `oura-sync` | the `key=` parameter in the `pg_cron` job commands (`oura-sync-early`, `oura-sync-midday`) |
+
+If a secret is missing or does not match, the function answers 401 to every call (it fails closed), and
+ingestion stops until the values agree again. To rotate a key, set the new secret value and update the
+phone URL or the cron jobs in the same sitting. The function source never needs to change.
 
 ## Behavior worth knowing
 
@@ -36,12 +40,16 @@ exposed, change it in all three places together.
 
 ## Deploying
 
-Use the Supabase CLI or the dashboard editor, with the real key substituted and `verify_jwt` off:
+Set both secrets first, then deploy with `verify_jwt` off (the keys do the authentication):
 
 ```bash
 supabase functions deploy ingest-health --no-verify-jwt --project-ref nfetfnkbsulvxkgniwrj
 supabase functions deploy oura-sync --no-verify-jwt --project-ref nfetfnkbsulvxkgniwrj
 ```
+
+Quick check after a deploy (read-only, writes nothing): a GET to
+`.../functions/v1/ingest-health?key=<INGEST_KEY>` returns `{"status":"ready"}`, and the same URL with a wrong
+or missing key returns 401.
 
 ## ai-work-sync (the AI work card)
 
