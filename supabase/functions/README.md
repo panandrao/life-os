@@ -70,16 +70,26 @@ or missing key returns 401.
 
 Source: [`ai-work-sync/index.ts`](ai-work-sync/index.ts). It is not part of the health ingest above.
 
-- **What it does.** It accepts a short summary from the AI Work Tracker, a tool that runs on the Mac, and
-  stores it as the single row of `ai_work_status`. The Today view reads that row and shows it in the
-  "AI work" card. The app never writes to that table.
-- **Who calls it.** Only the tracker on the Mac, after each of its refreshes.
+- **What it does.** It links the "AI work" card on Today with the AI Work Tracker, a tool that runs on the
+  Mac. It handles three requests, all from the tracker:
+  - **A summary.** Stored as the single row of `ai_work_status`, which the card reads. The app never
+    writes to that table.
+  - **`{"op": "pull"}`.** Returns the "Mark handled" requests the card added to `ai_work_actions`,
+    oldest first.
+  - **`{"op": "ack", "ids": [...]}`.** Deletes the requests the tracker has dealt with.
+- **Mark handled.** The card's Mark handled and Undo buttons add a row to `ai_work_actions` holding only an
+  opaque session reference (a hash), a time and `handled` or `unhandled`. The signed-in owner may add,
+  read and delete these rows, but not change one. The tracker fetches them every 2 minutes while it is
+  open, or at its nightly refresh. It applies them on the Mac only for sessions in projects shared with
+  the card, and then clears them. Until then the card shows the session as waiting for the Mac, with Undo.
+- **Who calls it.** Only the tracker on the Mac.
 - **How it checks the caller.** The key comes in the `x-sync-token` header and is compared, as SHA-256,
   with the row named `ai-work-sync` in `sync_tokens`. The database holds only the hash, so this source has
   no key and no placeholder. It runs with `verify_jwt = false`, like the other functions here.
 - **What it keeps.** Only the fields the card shows, as plain text and whole numbers, each with a length
   cap. A request over 300 KB is refused.
-- **If the table or the row is missing,** the card is left out and the rest of Today loads as usual.
+- **If a table or the row is missing,** the card is left out, or shown without buttons, and the rest of
+  Today loads as usual.
 
 ```bash
 supabase functions deploy ai-work-sync --no-verify-jwt --project-ref nfetfnkbsulvxkgniwrj

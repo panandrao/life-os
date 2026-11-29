@@ -1,11 +1,17 @@
-// ai-work-sync: stores the read-only "AI work" summary that the AI Work Tracker on the Mac sends.
+// ai-work-sync: the link between RaoOS and the AI Work Tracker on the Mac.
 //
 // Auth: an access key in the x-sync-token header, checked as SHA-256 against the row named
 // 'ai-work-sync' in public.sync_tokens. Only the hash is stored, so there is no key in this file.
 // verify_jwt is off because the caller is a script on the Mac that holds no Supabase sign-in.
 //
-// Each accepted summary replaces the single row in public.ai_work_status. The app only reads that
-// row, and only for the signed-in owner (row level security). Nothing else is written.
+// Three requests, all from the tracker:
+//   - a summary ({ projects: [...] }): replaces the single row in public.ai_work_status, which
+//     the app reads for the "AI work" card.
+//   - { op: "pull" }: returns the "Mark handled" requests that the app added to
+//     public.ai_work_actions, oldest first.
+//   - { op: "ack", ids: [...] }: deletes the requests the tracker has dealt with.
+// The app reads ai_work_status and adds or deletes its own requests, for the signed-in owner only
+// (row level security). This function writes nothing else.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
@@ -13,6 +19,8 @@ const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const TOKEN_NAME = "ai-work-sync";
 const MAX_BYTES = 300_000;
+const REF = /^[0-9a-f]{24}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -37,6 +45,7 @@ const num = (v: unknown): number => {
   const n = Number(v);
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 0;
 };
+const ref = (v: unknown): string | null => (typeof v === "string" && REF.test(v) ? v : null);
 const rows = (v: unknown, max: number): Record<string, unknown>[] =>
   (Array.isArray(v) ? v.slice(0, max) : []).filter((x) => x && typeof x === "object");
 
@@ -53,15 +62,21 @@ function clean(body: Record<string, unknown>) {
       lastSession: last ? { title: text(last.title, 200), tool: text(last.tool, 40) } : null,
       waiting: rows(p.waiting, 50).map((w) => ({
         ask: text(w.ask, 400), title: text(w.title, 200), tool: text(w.tool, 40), lastAt: num(w.lastAt),
+        ref: ref(w.ref), at: num(w.at),
       })),
       todos: rows(p.todos, 20).map((t) => ({
         text: text(t.text, 400), from: typeof t.from === "string" ? t.from.slice(0, 200) : null,
+        ref: ref(t.ref), at: num(t.at),
       })),
       todosMore: num(p.todosMore),
+      // Sessions in this project that are marked handled now, so the card can offer Undo.
+      handled: rows(p.handled, 20).map((h) => ({
+        ref: ref(h.ref), title: text(h.title, 200), tool: text(h.tool, 40), lastAt: num(h.lastAt),
+      })).filter((h) => h.ref),
     };
   });
   return {
-    version: 1,
+    version: 2,
     generatedAt: num(body.generatedAt),
     shared: projects.length,
     total: num(body.total),
@@ -96,12 +111,35 @@ Deno.serve(async (req: Request) => {
   } catch {
     return json({ error: "invalid JSON" }, 400);
   }
-  if (!body || typeof body !== "object" || !Array.isArray((body as Record<string, unknown>).projects)) {
-    return json({ error: "expected an object with a projects list" }, 400);
+  if (!body || typeof body !== "object") return json({ error: "expected an object" }, 400);
+  const b = body as Record<string, unknown>;
+  const now = new Date().toISOString();
+  const used = () => supabase.from("sync_tokens").update({ last_used_at: now }).eq("name", TOKEN_NAME);
+
+  // ---- the tracker fetches the requests made in the app ----
+  if (b.op === "pull") {
+    const { data, error } = await supabase.from("ai_work_actions")
+      .select("id, ref, at, op, created_at").order("created_at", { ascending: true }).limit(200);
+    if (error) return json({ error: error.message }, 500);
+    await used();
+    return json({ actions: data ?? [] });
   }
 
-  const data = clean(body as Record<string, unknown>);
-  const now = new Date().toISOString();
+  // ---- the tracker clears the requests it has dealt with ----
+  if (b.op === "ack") {
+    const ids = (Array.isArray(b.ids) ? b.ids : [])
+      .filter((x): x is string => typeof x === "string" && UUID.test(x)).slice(0, 200);
+    if (ids.length) {
+      const { error } = await supabase.from("ai_work_actions").delete().in("id", ids);
+      if (error) return json({ error: error.message }, 500);
+    }
+    await used();
+    return json({ cleared: ids.length });
+  }
+
+  // ---- the tracker sends a new summary ----
+  if (!Array.isArray(b.projects)) return json({ error: "expected an object with a projects list" }, 400);
+  const data = clean(b);
   const { error } = await supabase.from("ai_work_status").upsert({
     id: "current",
     data,
@@ -110,6 +148,6 @@ Deno.serve(async (req: Request) => {
   }, { onConflict: "id" });
   if (error) return json({ error: error.message }, 500);
 
-  await supabase.from("sync_tokens").update({ last_used_at: now }).eq("name", TOKEN_NAME);
+  await used();
   return json({ ok: true, projects: data.projects.length });
 });
