@@ -1,0 +1,44 @@
+# Supabase edge functions (health ingest)
+
+Source for the two functions that feed `health_logs`. The app (`index.html`) only reads that table.
+Project: **Rao Life OS** (`nfetfnkbsulvxkgniwrj`). Both functions run with `verify_jwt = false` and
+authenticate with a shared key passed as `?key=...`.
+
+| Function | Source | Triggered by | Writes |
+|---|---|---|---|
+| `ingest-health` | Apple Watch / Apple Health via the Health Auto Export app (POST JSON) | the phone, on its export schedule | `health_logs` rows with `source = 'apple_watch'`, plus the `apple_health` row in `user_profile` |
+| `oura-sync` | Oura Cloud API v2, using the token stored in `user_profile` (`key = 'oura'`) | `pg_cron` at 09:30 and 15:00 UTC (`net.http_post`) | `health_logs` rows with `source = 'oura'`, plus sync status in the `oura` profile row |
+
+Deployed versions at the time of this commit: `ingest-health` v10, `oura-sync` v3.
+
+## Keys are not in this repo
+
+This repository is public, so the access keys are replaced with placeholders
+(`REPLACE_WITH_INGEST_KEY`, `REPLACE_WITH_OURA_SYNC_KEY`). The real values exist only in the deployed
+functions, the `pg_cron` job commands, and the Health Auto Export URL on the phone. Deploying this source
+as-is would lock those callers out (they would get 401), so put the real key back first. If a key is ever
+exposed, change it in all three places together.
+
+## Behavior worth knowing
+
+- **Per-metric replace (`ingest-health`).** Each payload replaces only the exact (metric, date) pairs it
+  carries. It no longer deletes dates x metrics as a cross product, which used to remove sleep and workout
+  rows for dates a payload mentioned only for other metrics.
+- **Retries.** Both functions retry Supabase's transient `JWT issued at future` clock error. Deletes also
+  retry on network errors. Inserts never retry on network errors, to avoid double-inserting.
+- **No insert after a failed delete,** since that would leave duplicates. The function returns 500 instead.
+- **Sleep efficiency** is written only when the asleep total is above 0 (an export with `asleep = 0` used to
+  log a bogus 0%).
+- **Oura lookback** defaults to 14 days (`?days=N`, 2 to 400). The ring uploads to Oura's cloud only when the
+  Oura app is opened, so nights can arrive days late. A sync replaces its whole window, so re-running is safe.
+- **Fallbacks live in the app, not here.** These functions store each source as-is. `index.html` decides per
+  tile whether to show the Watch or Oura value.
+
+## Deploying
+
+Use the Supabase CLI or the dashboard editor, with the real key substituted and `verify_jwt` off:
+
+```bash
+supabase functions deploy ingest-health --no-verify-jwt --project-ref nfetfnkbsulvxkgniwrj
+supabase functions deploy oura-sync --no-verify-jwt --project-ref nfetfnkbsulvxkgniwrj
+```
