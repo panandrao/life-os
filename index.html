@@ -296,6 +296,47 @@ nav#nav button.on{background:var(--accent-soft); color:var(--accent)}
 .hero textarea{min-height:72px; margin-top:8px}
 .hero .btn{box-shadow:0 3px 12px rgba(0,0,0,.25)}
 
+/* Today dashboard */
+.hero.compact .greet{margin-bottom:8px}
+.hero.compact .stats{margin:10px 0 0}
+.hero .capopts{display:flex; align-items:center; gap:14px; margin-top:6px; position:relative; z-index:1}
+.hero .lnk{color:#CFE0FF; font-size:13.5px; padding:7px 2px; min-height:32px}
+.hero .lnk:hover,.hero .lnk:focus-visible{color:#fff; text-decoration:underline}
+.hero [hidden]{display:none}
+.lnk2{color:var(--accent); text-decoration:underline; font-size:inherit}
+/* One column on a phone (cards interleave by their order); two columns from 900px. */
+.tgrid{display:flex; flex-direction:column}
+.tcol{display:contents}
+@media(min-width:900px){
+  .tgrid{display:grid; grid-template-columns:minmax(0,1.35fr) minmax(0,1fr); gap:0 14px; align-items:start}
+  .tcol{display:block}
+}
+.card.focus{border-color:var(--accent); background:var(--accent-soft)}
+.card.focus .task{border-bottom-color:rgba(127,140,170,.25)}
+.nextup{display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; padding-bottom:10px; margin-bottom:4px; border-bottom:1px solid rgba(127,140,170,.25)}
+.nextup .lbl{font-family:'IBM Plex Mono',monospace; font-size:11.5px; text-transform:uppercase; letter-spacing:.08em; color:var(--accent)}
+.nextup .tm{font-family:'IBM Plex Mono',monospace; font-size:13.5px; white-space:nowrap}
+.nextup .ttl{font-size:17px; font-weight:600; line-height:1.3}
+.nextup .ttl.muted{font-weight:500; font-size:15px}
+.allday{display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px}
+.allday .chip{white-space:normal}
+.agenda .ev{display:grid; grid-template-columns:76px 1fr; gap:10px; padding:7px 0 7px 10px; border-left:3px solid var(--line)}
+.agenda .ev .tm{font-family:'IBM Plex Mono',monospace; font-size:13px; color:var(--muted); padding-top:2px; white-space:nowrap}
+.agenda .ev.past{opacity:.55}
+.agenda .ev.next{border-left-color:var(--accent)}
+.agenda .ev.next .tt{font-weight:600}
+.agenda .now{display:flex; align-items:center; gap:8px; margin:3px 0; color:var(--bad); font-family:'IBM Plex Mono',monospace; font-size:11.5px}
+.agenda .now::after{content:''; flex:1; height:2px; background:currentColor; border-radius:2px; opacity:.7}
+.bleads{padding-left:22px; margin:0; font-family:'IBM Plex Serif',Georgia,serif; font-size:16px; line-height:1.5}
+.bleads li{margin:6px 0}
+.bleads[hidden]{display:none}
+details.fold > summary{list-style:none; cursor:pointer}
+details.fold > summary::-webkit-details-marker{display:none}
+details.fold > summary h2{margin-bottom:0}
+details.fold[open] > summary h2{margin-bottom:10px}
+details.fold > summary h2::after{content:'▾'; margin-left:6px}
+details.fold[open] > summary h2::after{content:'▴'}
+
 /* Tappable task rows */
 .task.tappable{cursor:pointer; border-radius:10px; padding-left:8px; padding-right:8px; margin-left:-8px; margin-right:-8px; -webkit-tap-highlight-color:transparent}
 @media(hover:hover){ .task.tappable:hover{background:var(--surface2)} }
@@ -509,7 +550,7 @@ function taskRow(t, showProj=true){
   const meta=[];
   if(showProj && proj) meta.push('<span class="chip">'+esc(proj.name)+'</span>');
   if(t.priority===1) meta.push('<span class="chip amber">P1</span>');
-  if(t.scheduled_for && t.scheduled_for!==t.due_date && t.status!=='done') meta.push('<span class="small muted">planned '+fmtD(t.scheduled_for)+'</span>');
+  if(t.scheduled_for && t.scheduled_for!==t.due_date && t.scheduled_for>todayStr() && t.status!=='done') meta.push('<span class="small muted">planned '+fmtD(t.scheduled_for)+'</span>');
   if(t.due_date) meta.push('<span class="small '+(over?'overdue':'muted')+'">'+(over?'overdue · ':'due ')+fmtD(t.due_date)+'</span>');
   if(t.source && t.source!=='manual') meta.push('<span class="chip">'+esc(t.source)+'</span>');
   div.innerHTML = '<span class="box" aria-hidden="true">✓</span><div class="t"><div>'+esc(t.title)+'</div>'+
@@ -643,6 +684,31 @@ async function render(){
 }
 
 // TODAY
+// "9:30 AM", "14:00", "2pm – 3pm" -> minutes after midnight (start time). "all day" or unparseable -> null.
+function schedMinutes(str){
+  const x=String(str||'');
+  if(/all.?day/i.test(x)) return null;
+  const mt=x.match(/(\d{1,2})(?::(\d{2}))?\s*([ap])?\.?m?/i);
+  if(!mt) return null;
+  let h=Number(mt[1]); const mi=Number(mt[2]||0); const ap=(mt[3]||'').toLowerCase();
+  if(ap==='p' && h<12) h+=12; if(ap==='a' && h===12) h=0;
+  return (h>23 || mi>59) ? null : h*60+mi;
+}
+// Short preview of the brief: the bold lead of each item under "Focus" (or the first list items when there is no such section).
+function briefLeads(src, n=3){
+  const text=String(src||'');
+  const sec=text.match(/^#{1,3}\s*Focus\s*\n([\s\S]*?)(?=^#{1,3}\s|\s*$(?![\s\S]))/mi);
+  const body=sec? sec[1] : text;
+  const items=body.split('\n').map(l=>l.match(/^\s*(?:\d+[.)]|[-*])\s+(.*)/)).filter(Boolean).map(x=>x[1]);
+  const lead=it=>{
+    const bold=it.match(/\*\*(.+?)\*\*/);
+    let t=(bold? bold[1] : it.replace(/\*+/g,'').split(/(?<=[.!?])\s/)[0]).replace(/^[★☆\s]+/,'').trim();
+    return t.length>150? t.slice(0,147).replace(/\s+\S*$/,'')+'…' : t;
+  };
+  if(items.length) return items.slice(0,n).map(lead).filter(Boolean);
+  const plain=text.replace(/^#+.*$/gm,'').replace(/\*+/g,'').replace(/\s+/g,' ').trim();
+  return plain? [plain.length>220? plain.slice(0,217).replace(/\s+\S*$/,'')+'…' : plain] : [];
+}
 async function vToday(m){
   const results0 = await Promise.all([
     qf(()=>sb.from('daily_briefs').select('*').order('brief_date',{ascending:false}).limit(1), 'Brief'),
@@ -653,116 +719,188 @@ async function vToday(m){
   const briefs=results0[0], pnotes=results0[1], vcaps=results0[2], doneWeek=results0[3].length;
   const brief = briefs[0];
   const today = todayStr();
+  const stale = brief && brief.brief_date !== today;
   m.innerHTML='';
 
-  // Hero: greeting + capture hub
-  const hero=document.createElement('div'); hero.className='card hero';
-  const hr=new Date().getHours();
+  // ---- Header: greeting + one-line capture ----
+  const hero=document.createElement('div'); hero.className='card hero compact';
+  const now=new Date(), hr=now.getHours(), nowMin=hr*60+now.getMinutes();
   const greet = hr<12?'Good morning':(hr<17?'Good afternoon':'Good evening');
-  const dueCount = S.tasksOpen.filter(t=>isToday(t,today)).length;   // same rule as the list below
+  const todays = starFirst(S.tasksOpen.filter(t=>isToday(t,today)), byFirstDate);
   const inboxCount = S.tasksOpen.filter(isInbox).length;
-  hero.innerHTML='<div class="kick">'+new Date().toLocaleDateString('en-US',{weekday:'long', month:'long', day:'numeric'})+'</div>'+
+  if(S.capPlan===undefined || (S.capPlan && S.capPlan<today)) S.capPlan=today;
+  hero.innerHTML='<div class="kick">'+now.toLocaleDateString('en-US',{weekday:'long', month:'long', day:'numeric'})+'</div>'+
     '<div class="greet">'+greet+', Anand.</div>'+
-    '<div class="stats"><span class="stat"><strong>'+dueCount+'</strong> for today</span><button class="stat" id="st-open" title="See all open tasks"><strong>'+S.tasksOpen.length+'</strong> open ›</button>'+(inboxCount?'<button class="stat" id="st-inbox" title="Tasks with no project and no date"><strong>'+inboxCount+'</strong> in inbox ›</button>':'')+'<span class="stat"><strong>'+doneWeek+'</strong> shipped this week</span></div>'+
-    '<div class="seg"><button class="on" data-m="task">Task</button><button data-m="note">Note</button><button data-m="talk">Talk it out</button></div>'+
-    '<div id="cap-area"></div>';
+    '<div class="addrow"><input id="cap-task" aria-label="Add a task" placeholder="Add a task…"><button class="btn" id="cap-go">Add</button></div>'+
+    '<div class="capopts"><button class="lnk" id="cap-more" aria-expanded="false"></button><span style="margin-left:auto"></span>'+
+      '<button class="lnk" id="cap-note-btn" aria-expanded="false">Note</button><button class="lnk" id="cap-talk">Talk it out</button></div>'+
+    '<div id="cap-extra" hidden><div class="addrow">'+projSelect('cap-proj', S.capProj||'')+
+      '<label for="cap-due" class="small" style="align-self:center; color:rgba(240,244,255,.82); white-space:nowrap">Plan for</label>'+
+      '<input id="cap-due" type="date" value="'+esc(S.capPlan||'')+'" style="flex:0 1 auto" title="The day you intend to do it. Clear it to send the task to your Inbox. Set a deadline from the task\'s edit button."></div></div>'+
+    '<div id="cap-notearea" hidden><textarea id="cap-note" aria-label="Note for planning" placeholder="Context, worries, ideas, thinking out loud. Claude folds it into your next brief and plan."></textarea>'+
+      '<button class="btn small" id="cap-ngo" style="margin-top:8px">Save note</button></div>'+
+    '<div class="stats"><button class="stat" id="st-open" title="See all open tasks"><strong>'+S.tasksOpen.length+'</strong> open ›</button>'+
+      (inboxCount?'<button class="stat" id="st-inbox" title="Tasks with no project and no date"><strong>'+inboxCount+'</strong> in inbox ›</button>':'')+
+      '<span class="stat"><strong>'+doneWeek+'</strong> done in the last 7 days</span></div>';
   m.appendChild(hero);
   const goTasks=f=>{ S.taskFilter=f; S.taskQuery=''; location.hash='projects'; };
   hero.querySelector('#st-open').onclick=()=>goTasks('all');
   const ib=hero.querySelector('#st-inbox'); if(ib) ib.onclick=()=>goTasks('inbox');
-  const capArea=hero.querySelector('#cap-area');
-  function renderCap(mode){
-    hero.querySelectorAll('.seg button').forEach(b=>b.classList.toggle('on', b.dataset.m===mode));
-    if(mode==='task'){
-      capArea.innerHTML='<div class="addrow"><input id="cap-task" placeholder="Add a task — anything on your mind…">'+projSelect('cap-proj')+'</div>'+
-        '<div class="addrow"><label for="cap-due" class="small" style="align-self:center; color:rgba(240,244,255,.82)">Plan for</label><input id="cap-due" type="date" value="'+today+'" style="flex:0 1 auto" title="The day you intend to do it. Clear it to send the task to your Inbox. Set a deadline from the task\'s edit button."><button class="btn" id="cap-go" style="margin-left:auto">Add task</button></div>';
-      let adding=false;
-      const go=async ()=>{
-        const inp=$('#cap-task'); const v=inp.value.trim(); if(!v || adding) return;
-        const proj=$('#cap-proj').value, plan=$('#cap-due').value||null;
-        adding=true; inp.value=''; setDraft('cap-task','');
-        try{ await addTask(v, proj, {plan}); toast(!proj && !plan ? 'Added to Inbox' : 'Task added'); render(); }
-        catch(e){ inp.value=v; setDraft('cap-task',v); }
-        adding=false;
-      };
-      bindDraft(capArea.querySelector('#cap-task'),'cap-task');
-      capArea.querySelector('#cap-go').onclick=go;
-      capArea.querySelector('#cap-task').addEventListener('keydown',e=>{ if(e.key==='Enter') go(); });
-    } else if(mode==='note'){
-      capArea.innerHTML='<textarea id="cap-note" placeholder="Talk about the work: context, worries, ideas, thinking out loud — Claude folds it into your next brief and plan."></textarea>'+
-        '<button class="btn" id="cap-ngo" style="margin-top:8px">Save note</button>';
-      bindDraft(capArea.querySelector('#cap-note'),'cap-note');
-      capArea.querySelector('#cap-ngo').onclick=async ()=>{ const v=$('#cap-note').value.trim(); if(!v) return; await q(sb.from('planning_notes').insert({content:v}),'Save note'); setDraft('cap-note',''); render(); toast('Noted — goes into your next brief'); };
-    } else { renderCap('task'); voiceModal(); return; }
-  }
-  hero.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>renderCap(b.dataset.m));
-  renderCap('task');
-
-  // Brief
-  const c1=document.createElement('div'); c1.className='card';
-  const stale = brief && brief.brief_date !== today;
-  c1.innerHTML = '<h2>Daily brief'+(brief?'<span class="spacer"></span><span class="chip'+(stale?'':' accent')+'">'+fmtD(brief.brief_date)+'</span>':'')+'</h2>'+
-    (brief? '<div class="brief">'+md(brief.content_md)+'</div>'
-          : '<div class="empty">No brief yet. Your first brief arrives at 6:00 AM (your Mac needs to be awake with the Claude app open) — or ask Claude to generate one now.</div>');
-  m.appendChild(c1);
-
-  // Schedule
-  const sched = brief?.data?.schedule;
-  if(Array.isArray(sched) && sched.length){
-    const c2=document.createElement('div'); c2.className='card';
-    c2.innerHTML='<h2>Schedule</h2><div class="sched">'+sched.map(s=>'<div class="tm">'+esc(s.time||'')+'</div><div>'+esc(s.title||'')+(s.cal?' <span class="chip">'+esc(s.cal)+'</span>':'')+'</div>').join('')+'</div>';
-    m.appendChild(c2);
+  { const capTask=hero.querySelector('#cap-task'), capProj=hero.querySelector('#cap-proj'), capDue=hero.querySelector('#cap-due');
+    const more=hero.querySelector('#cap-more'), extra=hero.querySelector('#cap-extra');
+    const noteBtn=hero.querySelector('#cap-note-btn'), noteArea=hero.querySelector('#cap-notearea'), capNote=hero.querySelector('#cap-note');
+    // The collapsed line always says where the next task will go, so the defaults are never hidden.
+    const label=()=>{
+      const d=capDue.value, pj=projById(capProj.value);
+      const when = !d ? (pj?'no date':'to Inbox') : d===today ? 'for today' : 'for '+fmtD(d);
+      more.textContent=(pj? pj.name+' · ' : '')+when+(extra.hidden?' ▾':' ▴');
+    };
+    const showExtra=on=>{ extra.hidden=!on; S.capOpen=on; more.setAttribute('aria-expanded', on?'true':'false'); label(); };
+    const showNote=on=>{ noteArea.hidden=!on; S.capNoteOpen=on; noteBtn.setAttribute('aria-expanded', on?'true':'false'); };
+    more.onclick=()=>showExtra(extra.hidden);
+    noteBtn.onclick=()=>{ showNote(noteArea.hidden); if(!noteArea.hidden) capNote.focus(); };
+    capProj.onchange=()=>{ S.capProj=capProj.value; label(); };
+    capDue.onchange=()=>{ S.capPlan=capDue.value; label(); };
+    hero.querySelector('#cap-talk').onclick=()=>voiceModal();
+    bindDraft(capTask,'cap-task'); bindDraft(capNote,'cap-note');
+    showExtra(!!S.capOpen); showNote(!!S.capNoteOpen || !!capNote.value);
+    let adding=false;
+    const go=async ()=>{
+      const v=capTask.value.trim(); if(!v || adding) return;
+      const proj=capProj.value, plan=capDue.value||null;
+      adding=true; capTask.value=''; setDraft('cap-task','');
+      try{ await addTask(v, proj, {plan}); toast(!proj && !plan ? 'Added to Inbox' : 'Task added'); render(); }
+      catch(e){ capTask.value=v; setDraft('cap-task',v); }
+      adding=false;
+    };
+    hero.querySelector('#cap-go').onclick=go;
+    capTask.addEventListener('keydown',e=>{ if(e.key==='Enter') go(); });
+    const ngo=hero.querySelector('#cap-ngo');
+    ngo.onclick=async ()=>{
+      const v=capNote.value.trim(); if(!v || ngo.disabled) return; ngo.disabled=true;
+      try{ await q(sb.from('planning_notes').insert({content:v}),'Save note'); setDraft('cap-note',''); S.capNoteOpen=false; toast('Noted. It goes into your next brief'); render(); }
+      catch(e){ ngo.disabled=false; }
+    };
   }
 
-  // Today's tasks
-  const c3=document.createElement('div'); c3.className='card';
-  c3.innerHTML='<h2>Today\'s tasks</h2>';
-  // Starred tasks always lead; then by due date, then priority. Starred tasks with no date still surface here.
-  const dueToday = starFirst(
-    S.tasksOpen.filter(t=>isToday(t,today)), byFirstDate);
-  if(dueToday.length===0) c3.innerHTML+='<div class="empty">Nothing scheduled for today. Add something in the box above, or check Projects.</div>';
-  for(const t of dueToday) c3.appendChild(taskRow(t));
-  m.appendChild(c3);
+  // ---- Schedule: only today's brief describes today's calendar ----
+  const sched = (!stale && Array.isArray(brief?.data?.schedule)) ? brief.data.schedule.map(e=>({...e, min:schedMinutes(e.time)})) : [];
+  const allDay=sched.filter(e=>e.min==null), timed=sched.filter(e=>e.min!=null).sort((x,y)=>x.min-y.min);
+  const nextUp=timed.find(e=>e.min>=nowMin);
 
-  // Planning notes (recent list; input lives in the hero)
-  if(pnotes.length){
-  const c5=document.createElement('div'); c5.className='card';
-  c5.innerHTML='<h2>Notes for planning</h2><div class="small muted" style="margin-bottom:4px">Folded into your next brief and weekly review.</div><div id="pn-list"></div>';
-  m.appendChild(c5);
-  const pl=c5.querySelector('#pn-list');
-  for(const n of pnotes){
-    const d=document.createElement('div'); d.className='task';
-    d.innerHTML='<div class="t"><div>'+esc(n.content)+'</div><div class="meta"><span class="chip'+(n.status==='new'?' accent':'')+'">'+(n.status==='new'?'queued for planning':'incorporated')+'</span><span class="small muted">'+fmtD(n.created_at.slice(0,10))+'</span></div></div>'+
-      '<button class="small muted" aria-label="Archive note">✕</button>';
-    d.querySelector('button').onclick=async ()=>{ await q(sb.from('planning_notes').update({status:'archived'}).eq('id',n.id),'Archive'); render(); };
-    pl.appendChild(d);
+  const grid=document.createElement('div'); grid.className='tgrid';
+  const colA=document.createElement('div'); colA.className='tcol';
+  const colB=document.createElement('div'); colB.className='tcol';
+  grid.appendChild(colA); grid.appendChild(colB); m.appendChild(grid);
+
+  // ---- Priorities: next commitment + up to three starred tasks ----
+  const MAXP=3;
+  const starred=todays.filter(t=>t.starred);
+  const chosen=starred.length>0;
+  const prios=(chosen? starred : todays).slice(0,MAXP);
+  const prioIds=new Set(prios.map(t=>t.id));
+  const cP=document.createElement('div'); cP.className='card focus'; cP.style.order=1;
+  cP.innerHTML='<h2>Priorities'+(chosen && starred.length>MAXP?'<span class="spacer"></span><span class="chip">'+starred.length+' starred</span>':'')+'</h2>'+
+    '<div class="nextup"><span class="lbl">Next</span>'+
+    (nextUp? '<span class="tm">'+esc(nextUp.time)+'</span><span class="ttl">'+esc(nextUp.title||'')+'</span>'
+      : '<span class="ttl muted">'+(stale||!brief? 'No schedule for today yet' : timed.length? 'Nothing else scheduled today' : 'No timed commitments today')+'</span>')+'</div>';
+  if(!prios.length) cP.innerHTML+='<div class="empty">Nothing planned for today. Add a task above, or pick from <button class="lnk2" id="pr-all">all open tasks</button>.</div>';
+  for(const t of prios) cP.appendChild(taskRow(t));
+  if(prios.length && !chosen){
+    const hint=document.createElement('div'); hint.className='small muted'; hint.style.marginTop='8px';
+    hint.textContent='Suggested from today\'s list, earliest first. Star up to three tasks to choose your own.';
+    cP.appendChild(hint);
   }
+  const pa=cP.querySelector('#pr-all'); if(pa) pa.onclick=()=>goTasks('all');
+  colA.appendChild(cP);
+
+  // ---- Day at a glance ----
+  const cD=document.createElement('div'); cD.className='card'; cD.style.order=2;
+  cD.innerHTML='<h2>Day at a glance</h2>';
+  if(!sched.length){
+    cD.innerHTML+='<div class="empty">'+(!brief? 'Your schedule arrives with the morning brief.'
+      : stale? 'No schedule for today yet. The last brief covers '+fmtD(brief.brief_date)+', so its calendar is not shown here.'
+      : 'Nothing on the calendar in today\'s brief.')+'</div>';
+  } else {
+    let h='';
+    if(allDay.length) h+='<div class="allday">'+allDay.map(e=>'<span class="chip" title="All day'+(e.cal?' · '+esc(e.cal):'')+'">'+esc(e.title||'')+'</span>').join('')+'</div>';
+    h+='<div class="agenda">';
+    let marked=false;
+    const nowRow='<div class="now" aria-label="Current time"><span>'+now.toLocaleTimeString([], {hour:'numeric', minute:'2-digit'})+'</span></div>';
+    for(const e of timed){
+      if(!marked && e.min>=nowMin){ h+=nowRow; marked=true; }
+      h+='<div class="ev'+(e.min<nowMin?' past':'')+(e===nextUp?' next':'')+'"><div class="tm">'+esc(e.time||'')+'</div><div class="tt">'+esc(e.title||'')+(e.cal?' <span class="chip">'+esc(e.cal)+'</span>':'')+'</div></div>';
+    }
+    if(timed.length && !marked) h+=nowRow;
+    h+='</div>';
+    if(!timed.length) h+='<div class="small muted" style="margin-top:8px">No timed events today.</div>';
+    h+='<div class="small muted" style="margin-top:10px">From this morning\'s brief'+(brief.created_at?' ('+new Date(brief.created_at).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'})+')':'')+'. Later calendar changes are not shown.</div>';
+    cD.innerHTML+=h;
+  }
+  colB.appendChild(cD);
+
+  // ---- Brief: short preview, full text on request ----
+  const cB=document.createElement('div'); cB.className='card'; cB.style.order=3;
+  cB.innerHTML='<h2>Daily brief'+(brief?'<span class="spacer"></span><span class="chip'+(stale?' amber':' accent')+'">'+(stale?'earlier · ':'')+fmtD(brief.brief_date)+'</span>':'')+'</h2>';
+  if(!brief){
+    cB.innerHTML+='<div class="empty">No brief yet. Your first brief arrives at 6:00 AM (your Mac needs to be awake with the Claude app open), or ask Claude to generate one now.</div>';
+  } else {
+    const leads=briefLeads(brief.content_md);
+    const pv=document.createElement('div');
+    pv.innerHTML=(stale?'<div class="small muted" style="margin-bottom:6px">This is an earlier brief. Today\'s has not arrived.</div>':'')+
+      (leads.length?'<ol class="bleads">'+leads.map(l=>'<li>'+esc(l)+'</li>').join('')+'</ol>':'')+
+      '<div class="brief" id="brief-full" hidden>'+md(brief.content_md)+'</div>'+
+      '<button class="btn ghost small" id="brief-toggle" aria-controls="brief-full" style="margin-top:10px"></button>';
+    cB.appendChild(pv);
+    const full=pv.querySelector('#brief-full'), tg=pv.querySelector('#brief-toggle'), ol=pv.querySelector('.bleads');
+    const setOpen=on=>{ S.briefOpen=on? brief.id : null; full.hidden=!on; if(ol) ol.hidden=on; tg.textContent=on?'Show summary':'Read full brief'; tg.setAttribute('aria-expanded', on?'true':'false'); };
+    tg.onclick=()=>setOpen(full.hidden);
+    setOpen(S.briefOpen===brief.id);   // stays open across in-place refreshes; a new brief starts collapsed
+  }
+  colB.appendChild(cB);
+
+  // ---- Rest of today ----
+  const rest=todays.filter(t=>!prioIds.has(t.id));
+  if(rest.length){
+    const c3=document.createElement('div'); c3.className='card'; c3.style.order=4;
+    c3.innerHTML='<h2>Also today<span class="spacer"></span><span class="chip">'+rest.length+'</span></h2>';
+    for(const t of rest) c3.appendChild(taskRow(t));
+    colA.appendChild(c3);
   }
 
-  // Voice captures status
-  if(vcaps.length){
-    const c6=document.createElement('div'); c6.className='card';
-    c6.innerHTML='<h2>Voice captures</h2>';
+  // ---- Coming up ----
+  const week = S.tasksOpen.filter(t=> !isToday(t,today) && firstDate(t)).sort(byFirstDate).slice(0,8);
+  if(week.length){
+    const c4=document.createElement('div'); c4.className='card'; c4.style.order=5;
+    c4.innerHTML='<h2>Coming up</h2>';
+    for(const t of week) c4.appendChild(taskRow(t));
+    colA.appendChild(c4);
+  }
+
+  // ---- Captured notes and voice: one collapsed section ----
+  if(pnotes.length || vcaps.length){
+    const waiting=pnotes.filter(n=>n.status==='new').length + vcaps.filter(v=>v.status==='new').length;
+    const c5=document.createElement('details'); c5.className='card fold'; c5.style.order=6; c5.open=!!S.procOpen;
+    c5.addEventListener('toggle', ()=>{ S.procOpen=c5.open; });
+    c5.innerHTML='<summary aria-label="Notes and voice captures"><h2>Captures<span class="spacer"></span><span class="chip'+(waiting?' accent':'')+'">'+(waiting? waiting+' waiting' : 'all processed')+'</span></h2></summary>';
+    for(const n of pnotes){
+      const d=document.createElement('div'); d.className='task';
+      d.innerHTML='<div class="t"><div>'+esc(n.content)+'</div><div class="meta"><span class="chip'+(n.status==='new'?' accent':'')+'">'+(n.status==='new'?'note · queued for planning':'note · incorporated')+'</span><span class="small muted">'+fmtD(n.created_at.slice(0,10))+'</span></div></div>'+
+        '<button class="small muted" aria-label="Archive note">✕</button>';
+      d.querySelector('button').onclick=async ()=>{ await q(sb.from('planning_notes').update({status:'archived'}).eq('id',n.id),'Archive'); render(); };
+      c5.appendChild(d);
+    }
     for(const vc of vcaps){
       const d=document.createElement('div'); d.className='note'+(vc.status==='new'?' new':'');
       const snip = vc.transcript.length>180 ? vc.transcript.slice(0,180)+'…' : vc.transcript;
       d.innerHTML='<div class="small muted" style="font-style:italic">"'+esc(snip)+'"</div>'+
         (vc.result_summary?'<div class="body" style="margin-top:4px">'+md(vc.result_summary)+'</div>':'')+
-        '<div class="row" style="margin-top:4px"><span class="chip'+(vc.status==='new'?' accent':'')+'">'+(vc.status==='new'?'waiting for Claude':'processed')+'</span><span class="small muted">'+fmtD(vc.created_at.slice(0,10))+'</span>'+
+        '<div class="row" style="margin-top:4px"><span class="chip'+(vc.status==='new'?' accent':'')+'">'+(vc.status==='new'?'voice · waiting for Claude':'voice · processed')+'</span><span class="small muted">'+fmtD(vc.created_at.slice(0,10))+'</span>'+
         '<button class="small muted" style="margin-left:auto" aria-label="Archive capture">✕</button></div>';
       d.querySelector('button').onclick=async ()=>{ await q(sb.from('voice_captures').update({status:'archived'}).eq('id',vc.id),'Archive'); render(); };
-      c6.appendChild(d);
+      c5.appendChild(d);
     }
-    m.appendChild(c6);
-  }
-
-  // Upcoming (next 7 days)
-  const week = S.tasksOpen.filter(t=> !isToday(t,today) && firstDate(t)).sort(byFirstDate).slice(0,8);
-  if(week.length){
-    const c4=document.createElement('div'); c4.className='card';
-    c4.innerHTML='<h2>Coming up</h2>';
-    for(const t of week) c4.appendChild(taskRow(t));
-    m.appendChild(c4);
+    colB.appendChild(c5);
   }
 }
 
