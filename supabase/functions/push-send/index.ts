@@ -1,13 +1,15 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import * as webpush from "jsr:@negrel/webpush";
 
-// This repo is public, so the real values below live only in the deployed function.
-// Replace the three REPLACE_WITH_* placeholders before deploying from here.
-const SEND_KEY = "REPLACE_WITH_PUSH_SEND_KEY";
-// VAPID key pair as JWKs ({ publicKey: {...}, privateKey: {...} }), as produced by vapid-gen.
-// It must stay the same pair the phones subscribed with, or existing subscriptions stop receiving pushes.
-const VAPID_JWKS = { publicKey: "REPLACE_WITH_VAPID_PUBLIC_JWK", privateKey: "REPLACE_WITH_VAPID_PRIVATE_JWK" };
-const CONTACT = "mailto:REPLACE_WITH_OWNER_EMAIL";
+// Configuration comes from function secrets (Project Settings > Edge Functions > Secrets), never from this
+// file, because this repo is public:
+//   PUSH_SEND_KEY  shared key in the ?key= parameter of the callers (the pg_cron jobs)
+//   VAPID_JWKS     the VAPID key pair as JSON ({"publicKey": {...}, "privateKey": {...}}). It must stay the
+//                  pair the phones subscribed with, or existing subscriptions stop receiving pushes.
+//   OWNER_EMAIL    contact address sent to push services
+const SEND_KEY = Deno.env.get("PUSH_SEND_KEY");
+const VAPID_RAW = Deno.env.get("VAPID_JWKS");
+const OWNER_EMAIL = Deno.env.get("OWNER_EMAIL")?.trim();
 
 function j(o: unknown, s = 200) {
   return new Response(JSON.stringify(o), { status: s, headers: { "Content-Type": "application/json" } });
@@ -15,7 +17,16 @@ function j(o: unknown, s = 200) {
 
 Deno.serve(async (req) => {
   const url = new URL(req.url);
-  if (url.searchParams.get("key") !== SEND_KEY) return j({ error: "unauthorized" }, 401);
+  if (!SEND_KEY || url.searchParams.get("key") !== SEND_KEY) return j({ error: "unauthorized" }, 401);
+
+  // Past the key check, say exactly which configuration is wrong (names only, never values).
+  let VAPID_JWKS: any = null;
+  try { VAPID_JWKS = JSON.parse(VAPID_RAW ?? ""); } catch { /* reported below */ }
+  const problems: string[] = [];
+  if (!VAPID_JWKS?.publicKey || !VAPID_JWKS?.privateKey) problems.push("VAPID_JWKS (missing or not the expected JSON)");
+  if (!OWNER_EMAIL) problems.push("OWNER_EMAIL");
+  if (problems.length) return j({ error: "server misconfigured: " + problems.join(", ") }, 500);
+
   const mode = url.searchParams.get("mode") ?? "custom";
 
   const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -47,7 +58,7 @@ Deno.serve(async (req) => {
   if (!subs?.length) return j({ status: "ok", sent: 0, reason: "no subscribers" });
 
   const vapidKeys = await webpush.importVapidKeys(VAPID_JWKS as any, { extractable: false });
-  const appServer = await webpush.ApplicationServer.new({ contactInformation: CONTACT, vapidKeys });
+  const appServer = await webpush.ApplicationServer.new({ contactInformation: "mailto:" + OWNER_EMAIL, vapidKeys });
 
   let sent = 0; const errors: string[] = [];
   for (const s of subs) {
