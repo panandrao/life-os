@@ -1,8 +1,23 @@
-# Supabase edge functions (health ingest)
+# Supabase edge functions
 
-Source for the two functions that feed `health_logs`. The app (`index.html`) only reads that table.
-Project: **Rao Life OS** (`nfetfnkbsulvxkgniwrj`). Both functions run with `verify_jwt = false` and
-authenticate with a shared key passed as `?key=...`.
+Source for every edge function in the **Rao Life OS** project (`nfetfnkbsulvxkgniwrj`), one folder each.
+The app (`index.html`) calls only `voice-session`; the rest are called by cron, the phone or a script on the
+Mac. All of them run with `verify_jwt = false` and do their own checking (a shared key, a hashed token, or a
+Supabase login, as noted below).
+
+| Function | Purpose | Secrets in this repo? |
+|---|---|---|
+| `ingest-health`, `oura-sync` | Health data into `health_logs` (below) | No: keys come from function secrets |
+| `ai-work-sync` | AI work card on Today | No: token is stored as a hash in the database |
+| `sb-index-sync` | Second Brain index | No: token is stored as a hash in the database |
+| `push-send` | Web push notifications | **Placeholders**: send key, VAPID key pair, contact email |
+| `voice-session` | Voice capture session | **Placeholders**: OpenAI API key, owner email |
+| `vapid-gen` | One-off VAPID key generator | **Placeholder**: trigger key |
+| `app` | Retired stub | No |
+
+## Health ingest
+
+Two functions feed `health_logs`. The app only reads that table.
 
 | Function | Source | Triggered by | Writes |
 |---|---|---|---|
@@ -69,3 +84,30 @@ Source: [`ai-work-sync/index.ts`](ai-work-sync/index.ts). It is not part of the 
 ```bash
 supabase functions deploy ai-work-sync --no-verify-jwt --project-ref nfetfnkbsulvxkgniwrj
 ```
+
+## Other functions
+
+Behavior below is read from the deployed source. The three marked "placeholders" are committed with their
+secrets removed, because this repository is public. They are otherwise as deployed, except that the email
+address and the key pair are pulled into named constants at the top of the file. Deploying them from here
+without putting the real values back would break them, so treat these copies as documentation until they are
+moved to function secrets (see `ingest-health` for the pattern).
+
+- **`push-send`** (placeholders). Sends Web Push notifications to every row of `push_subscriptions` and
+  deletes subscriptions that answer 404 or 410. Called with `?key=` and a `mode`: `brief` (only if today's
+  brief exists, in US Eastern time; the body is its first Focus bullet), `gratitude` (only if there is no
+  gratitude entry for today) or, as a POST, a custom `{title, body, url, tag}`. `pg_cron` calls the first two
+  daily. The VAPID key pair must stay the one the phones subscribed with, or pushes silently stop arriving.
+- **`voice-session`** (placeholders). Called by the app. It checks the caller's Supabase login belongs to the
+  owner, then asks OpenAI's Realtime API for a short-lived client secret and returns it, so the OpenAI key
+  never reaches the browser. The prompt makes the voice assistant a recorder only: it acknowledges, asks at
+  most one question and gives no advice. CORS is limited to the GitHub Pages origin.
+- **`vapid-gen`** (placeholder). One-off utility that generates a VAPID key pair and returns it, behind a
+  trigger key. It is the kind of key pair `push-send` needs (the two were created a minute apart), and it
+  is not needed day to day, so it can probably be retired once the keys are safely stored elsewhere.
+- **`sb-index-sync`**. Upserts Second Brain manifest rows (up to 2,000 per request) into `sb_index`. The
+  caller, a script on the Mac, sends a token in `x-sync-token`. It is compared as a SHA-256 hash with the row
+  named `sb-index-sync` in `sync_tokens`, so no key is in the source. Only known file types and
+  well-formed fields are kept.
+- **`app`**. Answers 410 Gone with a message pointing to the GitHub Pages address, so it only redirects
+  anyone who still has an old link.
