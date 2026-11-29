@@ -12,7 +12,6 @@ Supabase login, as noted below).
 | `sb-index-sync` | Second Brain index | No: token is stored as a hash in the database |
 | `push-send` | Web push notifications | No: keys come from function secrets |
 | `voice-session` | Voice capture session | No: keys come from function secrets |
-| `vapid-gen` | Retired stub (was a one-off VAPID key generator) | No |
 | `app` | Retired stub | No |
 
 ## Health ingest
@@ -114,10 +113,6 @@ Behavior below is read from the deployed source. No function in this repo carrie
   owner, then asks OpenAI's Realtime API for a short-lived client secret and returns it, so the OpenAI key
   never reaches the browser. The prompt makes the voice assistant a recorder only: it acknowledges, asks at
   most one question and gives no advice. CORS is limited to the GitHub Pages origin.
-- **`vapid-gen`** (retired). It used to generate a VAPID key pair behind a hardcoded trigger key. The pair in
-  use now lives in the `VAPID_JWKS` secret, so nothing needs it. The deployed function is a stub that answers
-  410 Gone and holds no key. It can be deleted in the Supabase dashboard (Edge Functions), after which this
-  folder can be removed too.
 - **`sb-index-sync`**. Upserts Second Brain manifest rows (up to 2,000 per request) into `sb_index`. The
   caller, a script on the Mac, sends a token in `x-sync-token`. It is compared as a SHA-256 hash with the row
   named `sb-index-sync` in `sync_tokens`, so no key is in the source. Only known file types and
