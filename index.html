@@ -211,9 +211,9 @@ table.h7 td{padding:5px 8px 5px 0; border-top:1px solid var(--line)}
 /* ============ RaoOS design v2 — brand layer ============ */
 :root{
   --bg:#EEF1F7; --surface:#FFFFFF; --surface2:#E9EDF5; --ink:#17224D; --muted:#5B6683;
-  --line:#DDE3F0; --accent:#0B8377; --accent-soft:#DCF1EE; --on-accent:#FFFFFF;
-  --accent2:#2F6BEB; --accent3:#8B96F0;
-  --amber:#B45309; --amber-soft:#F7ECDD; --good:#2E8B57; --bad:#B03A2E;
+  --line:#DDE3F0; --accent:#087568; --accent-soft:#DCF1EE; --on-accent:#FFFFFF;
+  --accent2:#2F6BEB; --accent3:#8B96F0; --spark3:#4F5BCB; --field:#8892AD;
+  --amber:#A04A08; --amber-soft:#F7ECDD; --good:#24724A; --bad:#B03A2E;
   --hero1:#17224D; --hero2:#22347C;
   --shadow:0 1px 2px rgba(23,34,77,.05), 0 8px 28px rgba(23,34,77,.07);
   --radius:18px;
@@ -222,7 +222,7 @@ table.h7 td{padding:5px 8px 5px 0; border-top:1px solid var(--line)}
   :root{
     --bg:#0A0F1F; --surface:#131A2C; --surface2:#1C2438; --ink:#E8EBF5; --muted:#96A1BE;
     --line:#25304A; --accent:#31C4B4; --accent-soft:#102B31; --on-accent:#04211D;
-    --accent2:#6E97F5; --accent3:#9BA6F5;
+    --accent2:#6E97F5; --accent3:#9BA6F5; --spark3:#9BA6F5; --field:#5A6890;
     --amber:#E2A45C; --amber-soft:#312616; --good:#5CB380; --bad:#D9705F;
     --hero1:#1A2340; --hero2:#253465;
     --shadow:0 1px 2px rgba(0,0,0,.35), 0 10px 30px rgba(0,0,0,.3);
@@ -353,6 +353,10 @@ details.fold[open] > summary h2::after{content:'▴'}
 .task .star-btn.on{opacity:1; color:var(--amber)}
 .task .star-btn.on svg{fill:currentColor}
 .task.starred .t > div:first-child{font-weight:600}
+.task .notes-toggle{display:block; color:var(--muted); font-size:12.5px; padding:6px 0 4px; min-height:32px; text-align:left}
+.task .notes-toggle:hover,.task .notes-toggle:focus-visible{color:var(--accent); text-decoration:underline}
+.task .notes-body{white-space:pre-wrap; overflow-wrap:anywhere; padding:2px 0 6px; line-height:1.5}
+.task .notes-body[hidden]{display:none}
 .task.starred.done .t > div:first-child{font-weight:400}
 
 /* Health metric tiles + sparklines */
@@ -379,6 +383,31 @@ details.fold[open] > summary h2::after{content:'▴'}
 .analysis .blk h4 .rng{color:var(--muted); font-size:10.5px; margin-left:auto; letter-spacing:0}
 .analysis .body{font-family:'IBM Plex Serif',Georgia,serif; font-size:14.5px; line-height:1.6}
 .analysis .body strong{font-family:'IBM Plex Sans',sans-serif}
+
+/* ============ Accessibility pass ============
+   Contrast: light-theme accent, good, amber and sparkline colours darkened to reach 4.5:1 (3:1 for strokes) on the
+   surfaces they sit on; field borders now 3:1 so inputs are identifiable; placeholders 4.5:1. */
+html{scroll-padding-bottom:120px}   /* a focused control is never left under the floating dock */
+input,select,textarea{font-size:16px; border-color:var(--field)}   /* 16px also stops iOS zooming the page on focus */
+input[type=checkbox],input[type=radio]{border-color:initial}
+::placeholder{color:var(--muted); opacity:1}
+.hero input::placeholder,.hero textarea::placeholder{color:#667290}
+.btn,#fab{background:linear-gradient(135deg,#087568,#2F6BEB)}
+.btn.ghost{background:var(--surface2)}
+.chip{font-size:12px}
+table.h7 th,.analysis .blk h4 .rng{font-size:12px}
+.hero .kick,.nextup .lbl,.agenda .now{font-size:12px}
+.mtile .lab{font-size:12px}
+.mtile .sub{font-size:12.5px}
+@media(max-width:899px){ nav#nav button{font-size:12px} }
+.task .edit-btn,.task .star-btn{opacity:1}
+@media(hover:hover){ .task .edit-btn{opacity:0} .task:hover .edit-btn,.task .edit-btn:focus-visible{opacity:1} }
+.task .box{cursor:pointer}
+.goal .head:focus-visible{outline:2px solid var(--accent2); outline-offset:2px; border-radius:6px}
+#modal{position:relative}
+#modal .modal-x{position:absolute; top:8px; right:8px; width:40px; height:40px; border-radius:50%; display:grid; place-items:center; font-size:24px; line-height:1; color:var(--muted)}
+#modal .modal-x:hover,#modal .modal-x:focus-visible{background:var(--surface2); color:var(--ink)}
+#modal h3{padding-right:40px}
 </style>
 </head>
 <body>
@@ -400,7 +429,7 @@ details.fold[open] > summary h2::after{content:'▴'}
   <button id="fab" aria-label="Voice capture" title="Voice capture">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 15a4 4 0 0 0 4-4V6a4 4 0 1 0-8 0v5a4 4 0 0 0 4 4z"/><path d="M19 11a7 7 0 0 1-14 0M12 18v3M9 21h6"/></svg>
   </button>
-  <nav id="nav">
+  <nav id="nav" aria-label="Main">
     <div class="brand"><img src="wordmark.png" alt="RaoOS" style="width:130px; display:block; background:#fff; padding:6px 9px; border-radius:9px"></div>
   </nav>
   <div class="wrap">
@@ -459,8 +488,13 @@ function md(src){
 const TRANSIENT_RE=/issued at future|jwt expired|PGRST301|PGRST303|Failed to fetch|NetworkError|Load failed|timeout/i;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function isTransient(err){ return TRANSIENT_RE.test(String((err&&(err.message||err.code))||'')); }
+// pendingQ / writeEpoch let the background refresh stand down while a save is in flight (or starts mid-fetch),
+// so a refetch can never overwrite a change the user just made.
+let pendingQ=0, writeEpoch=0, silentReads=false;
 async function q(promise, label){
-  const {data, error} = await promise;
+  pendingQ++; writeEpoch++;
+  let res; try{ res = await promise; } finally { pendingQ--; }
+  const {data, error} = res;
   if(error){ console.error(label, error); toast((label||'Request') + ' failed: ' + error.message); throw error; }
   return data;
 }
@@ -475,13 +509,13 @@ async function qf(factory, label){
     await sleep(900*(attempt+1));
     if(/issued at future|jwt|PGRST30/i.test(String(error.message||error.code||''))){ try{ await sb.auth.refreshSession(); }catch(e){} }
   }
-  console.error(label, lastErr); toast((label||'Request') + ' failed: ' + lastErr.message); throw lastErr;
+  console.error(label, lastErr); if(!silentReads) toast((label||'Request') + ' failed: ' + lastErr.message); throw lastErr;
 }
 
 // ------- state -------
-const S = { areas:[], projects:[], tasksOpen:[], profile:{}, view:'today', projDetail:null };
+const S = { openNotes:new Set(), areas:[], projects:[], tasksOpen:[], profile:{}, view:'today', projDetail:null };
 
-async function loadCore(){
+async function fetchCore(){
   const [areas, projects, tasks, prof, ouraRows] = await Promise.all([
     qf(()=>sb.from('life_areas').select('*').order('sort_order'), 'Areas'),
     qf(()=>sb.from('projects').select('*').order('sort_order'), 'Projects'),
@@ -490,10 +524,12 @@ async function loadCore(){
     // Oura: only the sync status reaches the browser. The access token stays in the database for the sync function.
     sb.from('user_profile').select('key, last_sync:value->>last_sync').eq('key','oura').then(r=>r.data||[], ()=>[]),
   ]);
-  S.areas=areas; S.projects=projects; S.tasksOpen=tasks;
-  S.profile = Object.fromEntries(prof.map(r=>[r.key, r.value]));
-  if(ouraRows[0]) S.profile.oura={connected:true, last_sync:ouraRows[0].last_sync};
+  const profile = Object.fromEntries(prof.map(r=>[r.key, r.value]));
+  if(ouraRows[0]) profile.oura={connected:true, last_sync:ouraRows[0].last_sync};
+  return {areas, projects, tasks, profile};
 }
+function applyCore(c){ S.areas=c.areas; S.projects=c.projects; S.tasksOpen=c.tasks; S.profile=c.profile; }
+async function loadCore(){ applyCore(await fetchCore()); }
 const areaById = id => S.areas.find(a=>a.id===id);
 const projById = id => S.projects.find(p=>p.id===id);
 
@@ -519,7 +555,7 @@ function buildNav(){
 }
 function setTab(id){
   S.view=id; S.projDetail=null;
-  document.querySelectorAll('#nav button[data-tab]').forEach(b=>b.classList.toggle('on', b.dataset.tab===id));
+  document.querySelectorAll('#nav button[data-tab]').forEach(b=>{ const on=b.dataset.tab===id; b.classList.toggle('on', on); if(on) b.setAttribute('aria-current','page'); else b.removeAttribute('aria-current'); });
   $('#hdr-title').textContent = TABS.find(t=>t[0]===id)?.[1] || 'Today';
   render();
 }
@@ -543,8 +579,6 @@ const STAR_SVG='<svg viewBox="0 0 24 24"><path d="M12 3.2l2.7 5.6 6.1.8-4.5 4.3 
 function taskRow(t, showProj=true){
   const div=document.createElement('div');
   div.className='task tappable'+(t.status==='done'?' done':'')+(t.starred?' starred':'');
-  div.setAttribute('role','button'); div.tabIndex=0;
-  div.setAttribute('aria-label','Toggle done: '+t.title);
   const over = t.due_date && t.due_date < todayStr() && t.status!=='done';
   const proj = t.project_id ? projById(t.project_id) : null;
   const meta=[];
@@ -553,11 +587,21 @@ function taskRow(t, showProj=true){
   if(t.scheduled_for && t.scheduled_for!==t.due_date && t.scheduled_for>todayStr() && t.status!=='done') meta.push('<span class="small muted">planned '+fmtD(t.scheduled_for)+'</span>');
   if(t.due_date) meta.push('<span class="small '+(over?'overdue':'muted')+'">'+(over?'overdue · ':'due ')+fmtD(t.due_date)+'</span>');
   if(t.source && t.source!=='manual') meta.push('<span class="chip">'+esc(t.source)+'</span>');
-  div.innerHTML = '<span class="box" aria-hidden="true">✓</span><div class="t"><div>'+esc(t.title)+'</div>'+
+  div.innerHTML = '<button type="button" class="box" role="checkbox" aria-checked="'+(t.status==='done'?'true':'false')+'" aria-label="'+esc(t.title)+'">✓</button><div class="t"><div>'+esc(t.title)+'</div>'+
     (meta.length?'<div class="meta">'+meta.join('')+'</div>':'')+
-    (t.notes?'<div class="small muted">'+esc(t.notes)+'</div>':'')+'</div>'+
+    (t.notes?'<button class="notes-toggle" aria-expanded="false"></button><div class="notes-body small muted" hidden>'+esc(t.notes)+'</div>':'')+'</div>'+
     '<button class="star-btn'+(t.starred?' on':'')+'" aria-pressed="'+(t.starred?'true':'false')+'" aria-label="Star: put at top of today" title="'+(t.starred?'Unstar':'Star — top of the list')+'">'+STAR_SVG+'</button>'+
     '<button class="edit-btn" aria-label="Edit task" title="Edit"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>';
+  // Notes stay collapsed under the title; the toggle opens them. Open/closed is remembered per task across refreshes.
+  const nt=div.querySelector('.notes-toggle');
+  if(nt){
+    const nb=div.querySelector('.notes-body');
+    const setNotes=on=>{ nb.hidden=!on; nt.textContent=on?'Hide notes ▴':'Notes ▾'; nt.setAttribute('aria-expanded', on?'true':'false'); on? S.openNotes.add(t.id) : S.openNotes.delete(t.id); };
+    setNotes(S.openNotes.has(t.id));
+    nt.onclick=e=>{ e.stopPropagation(); setNotes(nb.hidden); };
+    nt.addEventListener('keydown', e=>{ e.stopPropagation(); });
+    nt.addEventListener('touchstart', e=>{ e.stopPropagation(); }, {passive:true});
+  }
   const editBtn=div.querySelector('.edit-btn');
   editBtn.onclick=(e)=>{ e.stopPropagation(); editTaskModal(t); };
   editBtn.addEventListener('keydown', e=>{ e.stopPropagation(); });
@@ -587,24 +631,26 @@ function taskRow(t, showProj=true){
   div.addEventListener('touchend', cancelPress, {passive:true});
   div.addEventListener('touchmove', cancelPress, {passive:true});
   div.addEventListener('touchcancel', cancelPress, {passive:true});
+  const boxEl=div.querySelector('.box');
   let busy=false;
   const toggle = async ()=>{
     if(busy) return; busy=true;
     const done = t.status!=='done';
     t.status = done?'done':'todo';
-    div.classList.toggle('done', done);
+    div.classList.toggle('done', done); boxEl.setAttribute('aria-checked', done?'true':'false');
     try{
       await q(sb.from('tasks').update({status:t.status, completed_at: done?new Date().toISOString():null, updated_at:new Date().toISOString()}).eq('id',t.id),'Update task');
       if(done){ S.tasksOpen = S.tasksOpen.filter(x=>x.id!==t.id); toast('Done ✓ — tap again to undo'); }
       else { if(!S.tasksOpen.some(x=>x.id===t.id)) S.tasksOpen.push(t); toast('Back to open'); }
+      if(S.syncCounts) S.syncCounts();   // counters update in place; the list itself is left alone so you can still undo
     }catch(e){
       t.status = done?'todo':'done';
-      div.classList.toggle('done', t.status==='done');
+      div.classList.toggle('done', t.status==='done'); boxEl.setAttribute('aria-checked', t.status==='done'?'true':'false');
     }
     busy=false;
   };
+  // Mouse and touch can tap anywhere on the row; keyboard and screen-reader users use the checkbox button (its click bubbles here).
   div.onclick = (e)=>{ if(longPressed){ longPressed=false; return; } toggle(); };
-  div.addEventListener('keydown', e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); toggle(); } });
   return div;
 }
 function editTaskModal(t){
@@ -709,50 +755,115 @@ function briefLeads(src, n=3){
   const plain=text.replace(/^#+.*$/gm,'').replace(/\*+/g,'').replace(/\s+/g,' ').trim();
   return plain? [plain.length>220? plain.slice(0,217).replace(/\s+\S*$/,'')+'…' : plain] : [];
 }
-// AI WORK: a read-only summary that the AI Work Tracker on the Mac sends to the ai_work_status table
-// (through the ai-work-sync function). This page only reads it. Every value in it is text that came
-// from outside this page, so every value goes through esc() before it is put into HTML.
-function aiWorkCard(aw){
+// AI WORK: a summary that the AI Work Tracker on the Mac sends to the ai_work_status table (through the
+// ai-work-sync function). The page reads it. It can also ask for a session to be marked handled, or for
+// that to be undone, by adding a row to ai_work_actions. The tracker picks those rows up, applies them on
+// the Mac and deletes them. A row holds only the session's reference (a hash), a time and the operation.
+// Every value in the summary is text that came from outside this page, so every value goes through esc()
+// before it is put into HTML.
+const AI_REF = /^[0-9a-f]{24}$/;
+function aiWorkCard(aw, acts){
   const arr = v => Array.isArray(v) ? v : [];
+  const canAct = Array.isArray(acts);   // the requests could not be read (for example no table): the card stays read-only
   const projs = arr(aw.projects).filter(p => p && typeof p==='object');
+  // The latest request for each session that the Mac has not applied yet.
+  const pend = new Map();
+  for(const a of arr(acts)) if(a && AI_REF.test(String(a.ref)) && (a.op==='handled' || a.op==='unhandled')){
+    const prev=pend.get(a.ref); if(!prev || String(a.created_at)>=String(prev.created_at)) pend.set(a.ref, a);
+  }
+  const markedHere = ref => pend.has(ref) && pend.get(ref).op==='handled';
   const made = new Date(Number(aw.generatedAt)||0), known = made.getTime()>0;
   const sameDay = known && made.toDateString()===new Date().toDateString();
   const asOf = !known ? '' : sameDay ? made.toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) : made.toLocaleDateString('en-US',{month:'short', day:'numeric'});
   const asOfFull = known ? made.toLocaleString('en-US',{weekday:'short', month:'short', day:'numeric', hour:'numeric', minute:'2-digit'}) : '';
   const old = known && Date.now()-made.getTime() > 36*3600*1000;   // older than a day and a half: the chip turns amber
-  const waiting = projs.flatMap(p => arr(p.waiting).filter(w => w && typeof w==='object').map(w => [p, w]));
-  const withTodos = projs.filter(p => arr(p.todos).length);
-  const todoCount = projs.reduce((n,p) => n + arr(p.todos).length + (Number(p.todosMore)||0), 0);
+  // What each session is called, so a request can be shown after its session has left the lists.
+  const label = new Map();
+  for(const p of projs){
+    for(const w of arr(p.waiting)) if(w && AI_REF.test(String(w.ref)) && !label.has(w.ref)) label.set(w.ref, {title:w.title, tool:w.tool, project:p.name});
+    for(const t of arr(p.todos)) if(t && AI_REF.test(String(t.ref)) && !label.has(t.ref)) label.set(t.ref, {title:t.from, tool:'', project:p.name});
+    for(const d of arr(p.handled)) if(d && AI_REF.test(String(d.ref)) && !label.has(d.ref)) label.set(d.ref, {title:d.title, tool:d.tool, project:p.name});
+  }
+  const markBtn = (ref, at) => canAct && AI_REF.test(String(ref)) && Number(at)>0
+    ? '<button class="btn ghost small" style="flex:none; align-self:center" data-aw-mark="'+esc(ref)+'" data-aw-at="'+esc(String(Math.floor(Number(at))))+'">Mark handled</button>' : '';
+  const waiting = projs.flatMap(p => arr(p.waiting).filter(w => w && typeof w==='object').map(w => [p, w])).filter(([p,w]) => !markedHere(w.ref));
+  const todoRows = p => arr(p.todos).filter(t => t && typeof t==='object' && !(t.ref && markedHere(t.ref)));
+  const withTodos = projs.filter(p => todoRows(p).length);
+  const todoCount = projs.reduce((n,p) => n + todoRows(p).length + (Number(p.todosMore)||0), 0);
   const c=document.createElement('details'); c.className='card fold'; c.open=!!S.aiOpen;
   c.addEventListener('toggle', ()=>{ S.aiOpen=c.open; });
   let h='<summary aria-label="AI work"><h2>AI work<span class="spacer"></span>'+
     (asOf?'<span class="chip'+(old?' amber':'')+'">as of '+esc(asOf)+'</span>':'')+
     '<span class="chip'+(waiting.length?' amber':'')+'">'+(waiting.length? waiting.length+' waiting' : 'none waiting')+'</span></h2></summary>'+
-    '<div class="small muted">What the AI Work Tracker on your Mac knew'+(asOfFull?' on '+esc(asOfFull):'')+', for the projects you chose to share. It cannot be changed here.</div>';
+    '<div class="small muted">What the AI Work Tracker on your Mac knew'+(asOfFull?' on '+esc(asOfFull):'')+', for the projects you chose to share. '+
+    (canAct? 'Mark handled here reaches your Mac the next time the tracker looks: within 2 minutes while it is open, or at its nightly refresh. It covers the whole session.' : 'It cannot be changed here.')+'</div>';
   if(!projs.length){ c.innerHTML=h+'<div class="empty">No projects are shared from the tracker right now.</div>'; return c; }
   h+='<div class="small" style="margin:12px 0 2px"><strong>Waiting on you</strong> <span class="chip'+(waiting.length?' amber':'')+'">'+waiting.length+'</span></div>';
   if(!waiting.length) h+='<div class="empty">No session is waiting for your answer.</div>';
   for(const [p,w] of waiting)
     h+='<div class="task"><div class="t"><div>'+esc(w.ask)+'</div><div class="meta"><span class="chip">'+esc(p.name)+'</span>'+
-      '<span class="small muted">'+esc(w.title)+(w.tool?' · '+esc(w.tool):'')+'</span></div></div></div>';
-  h+='<details style="margin-top:12px"><summary class="small" style="cursor:pointer"><strong>Open to-dos</strong> <span class="chip">'+todoCount+'</span></summary>';
+      '<span class="small muted">'+esc(w.title)+(w.tool?' · '+esc(w.tool):'')+'</span></div></div>'+markBtn(w.ref, w.at)+'</div>';
+  h+='<details data-aw-sec="todos" style="margin-top:12px"'+(S.aiTodosOpen?' open':'')+'><summary class="small" style="cursor:pointer"><strong>Open to-dos</strong> <span class="chip">'+todoCount+'</span></summary>';
   if(!withTodos.length) h+='<div class="empty">No open to-dos in the shared projects.</div>';
   for(const p of withTodos){
-    const more=Number(p.todosMore)||0;
-    h+='<div class="small muted" style="margin-top:10px">'+esc(p.name)+'</div>'+
-      arr(p.todos).filter(t => t && typeof t==='object').map(t=>'<div class="task"><div class="t"><div>'+esc(t.text)+'</div>'+
-        (t.from?'<div class="meta"><span class="small muted">left open in '+esc(t.from)+'</span></div>':'')+'</div></div>').join('')+
-      (more?'<div class="small muted" style="padding:6px 0">and '+more+' more in the tracker</div>':'');
+    const more=Number(p.todosMore)||0, rows=todoRows(p);
+    h+='<div class="small muted" style="margin-top:10px">'+esc(p.name)+'</div>';
+    // Your own to-dos first. Then one group for each session, with one Mark handled for the whole session.
+    h+=rows.filter(t=>!t.ref).map(t=>'<div class="task"><div class="t"><div>'+esc(t.text)+'</div></div></div>').join('');
+    const groups=new Map();
+    for(const t of rows.filter(t=>t.ref)){ if(!groups.has(t.ref)) groups.set(t.ref, []); groups.get(t.ref).push(t); }
+    for(const [ref, ts] of groups)
+      h+='<div class="task"><div class="t">'+ts.map(t=>'<div>'+esc(t.text)+'</div>').join('')+
+        '<div class="meta"><span class="small muted">left open in '+esc(ts[0].from||'a session')+'</span></div></div>'+markBtn(ref, ts[0].at)+'</div>';
+    if(more) h+='<div class="small muted" style="padding:6px 0">and '+more+' more in the tracker</div>';
   }
-  h+='</details><details style="margin-top:10px"><summary class="small" style="cursor:pointer"><strong>Shared projects</strong> <span class="chip">'+projs.length+'</span></summary>';
+  h+='</details>';
+  // Marked handled: requests waiting for the Mac, and sessions the Mac has marked handled, each with Undo.
+  const done=[];
+  for(const [ref, a] of pend) if(a.op==='handled') done.push({ref, lab:label.get(ref), note:'Waiting for your Mac', act:'cancel', btn:'Undo'});
+  for(const p of projs) for(const d of arr(p.handled)) if(d && AI_REF.test(String(d.ref)) && !markedHere(d.ref)){
+    const undoing = pend.has(d.ref) && pend.get(d.ref).op==='unhandled';
+    done.push({ref:d.ref, at:d.lastAt, lab:{title:d.title, tool:d.tool, project:p.name}, note: undoing? 'Undo waiting for your Mac' : 'Marked handled', act: undoing? 'cancel' : 'unmark', btn: undoing? 'Cancel' : 'Undo'});
+  }
+  if(done.length){
+    h+='<details data-aw-sec="done" style="margin-top:10px"'+(S.aiDoneOpen?' open':'')+'><summary class="small" style="cursor:pointer"><strong>Marked handled</strong> <span class="chip">'+done.length+'</span></summary>';
+    for(const d of done){
+      const lab=d.lab||{};
+      const b = !canAct ? '' : d.act==='cancel'
+        ? '<button class="btn ghost small" style="flex:none; align-self:center" data-aw-cancel="'+esc(d.ref)+'">'+esc(d.btn)+'</button>'
+        : (Number(d.at)>0 ? '<button class="btn ghost small" style="flex:none; align-self:center" data-aw-unmark="'+esc(d.ref)+'" data-aw-at="'+esc(String(Math.floor(Number(d.at))))+'">Undo</button>' : '');
+      h+='<div class="task"><div class="t"><div>'+esc(lab.title||'A session in a shared project')+'</div><div class="meta">'+(lab.project?'<span class="chip">'+esc(lab.project)+'</span>':'')+
+        '<span class="small muted">'+esc(d.note)+'</span></div></div>'+b+'</div>';
+    }
+    h+='</details>';
+  }
+  h+='<details data-aw-sec="projs" style="margin-top:10px"'+(S.aiProjOpen?' open':'')+'><summary class="small" style="cursor:pointer"><strong>Shared projects</strong> <span class="chip">'+projs.length+'</span></summary>';
   for(const p of projs)
     h+='<div class="task"><div class="t"><div><strong>'+esc(p.name)+'</strong></div>'+(p.stands?'<div class="small" style="margin-top:2px">'+esc(p.stands)+'</div>':'')+
       '<div class="meta">'+(p.stateLabel?'<span class="chip'+(p.state==='waiting'?' amber':'')+'">'+esc(p.stateLabel)+'</span>':'')+
       (Number(p.lastAt)>0?'<span class="small muted">last worked '+esc(new Date(Number(p.lastAt)).toLocaleDateString('en-US',{month:'short', day:'numeric'}))+'</span>':'')+'</div></div></div>';
   c.innerHTML=h+'</details>';
+  // The inner sections stay open or closed across refreshes.
+  const keep={todos:'aiTodosOpen', done:'aiDoneOpen', projs:'aiProjOpen'};
+  c.querySelectorAll('details[data-aw-sec]').forEach(d=>d.addEventListener('toggle', ()=>{ S[keep[d.dataset.awSec]]=d.open; }));
+  // Buttons. Each one adds or deletes a request and then refreshes Today.
+  const run = async (b, job) => { if(b.disabled) return; b.disabled=true; try{ await job(); }catch(e){} render(); };
+  c.querySelectorAll('[data-aw-mark]').forEach(b=>b.onclick=()=>run(b, async ()=>{
+    await q(sb.from('ai_work_actions').insert({ref:b.dataset.awMark, at:Number(b.dataset.awAt), op:'handled'}), 'Mark handled');
+    toast('Marked handled. It reaches your Mac the next time the tracker looks.');
+  }));
+  c.querySelectorAll('[data-aw-unmark]').forEach(b=>b.onclick=()=>run(b, async ()=>{
+    await q(sb.from('ai_work_actions').insert({ref:b.dataset.awUnmark, at:Number(b.dataset.awAt), op:'unhandled'}), 'Undo');
+    toast('Undo sent. It reaches your Mac the next time the tracker looks.');
+  }));
+  c.querySelectorAll('[data-aw-cancel]').forEach(b=>b.onclick=()=>run(b, async ()=>{
+    const gone = await q(sb.from('ai_work_actions').delete().eq('ref', b.dataset.awCancel).select('id'), 'Undo');
+    toast(gone && gone.length ? 'Undone before it reached your Mac.' : 'Your Mac had already applied it. Use Undo again once the card updates.');
+  }));
   return c;
 }
 async function vToday(m){
+  const mySeq=renderSeq;
   const results0 = await Promise.all([
     qf(()=>sb.from('daily_briefs').select('*').order('brief_date',{ascending:false}).limit(1), 'Brief'),
     qf(()=>sb.from('planning_notes').select('*').neq('status','archived').order('created_at',{ascending:false}).limit(5), 'Notes'),
@@ -760,11 +871,14 @@ async function vToday(m){
     q(sb.from('tasks').select('id').eq('status','done').gte('completed_at', new Date(Date.now()-6*864e5).toISOString()),'Done count'),
     // AI work summary. If it cannot be read (no table, no row, any error) the card is simply left out, with no message.
     sb.from('ai_work_status').select('data').eq('id','current').maybeSingle().then(r=>(r.error||!r.data)?null:r.data.data, ()=>null),
+    // Mark handled requests not yet applied on the Mac. If they cannot be read, the card shows no buttons.
+    sb.from('ai_work_actions').select('id,ref,op,at,created_at').order('created_at',{ascending:true}).limit(500).then(r=>r.error?null:(r.data||[]), ()=>null),
   ]);
-  const briefs=results0[0], pnotes=results0[1], vcaps=results0[2], doneWeek=results0[3].length, aiWork=results0[4];
+  const briefs=results0[0], pnotes=results0[1], vcaps=results0[2], doneWeek=results0[3].length, aiWork=results0[4], aiActs=results0[5];
   const brief = briefs[0];
   const today = todayStr();
   const stale = brief && brief.brief_date !== today;
+  if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
 
   // ---- Header: greeting + one-line capture ----
@@ -788,6 +902,10 @@ async function vToday(m){
       (inboxCount?'<button class="stat" id="st-inbox" title="Tasks with no project and no date"><strong>'+inboxCount+'</strong> in inbox ›</button>':'')+
       '<span class="stat"><strong>'+doneWeek+'</strong> done in the last 7 days</span></div>';
   m.appendChild(hero);
+  S.syncCounts=()=>{
+    const o=hero.querySelector('#st-open strong'); if(o) o.textContent=S.tasksOpen.length;
+    const ibb=hero.querySelector('#st-inbox'); if(ibb){ const n=S.tasksOpen.filter(isInbox).length; ibb.querySelector('strong').textContent=n; ibb.hidden=!n; }
+  };
   const goTasks=f=>{ S.taskFilter=f; S.taskQuery=''; location.hash='projects'; };
   hero.querySelector('#st-open').onclick=()=>goTasks('all');
   const ib=hero.querySelector('#st-inbox'); if(ib) ib.onclick=()=>goTasks('inbox');
@@ -948,14 +1066,16 @@ async function vToday(m){
     colB.appendChild(c5);
   }
 
-  // ---- AI work: read-only, collapsed. A summary that is damaged in some way must never take the rest of Today down with it. ----
+  // ---- AI work, collapsed. A summary that is damaged in some way must never take the rest of Today down with it. ----
   if(aiWork && typeof aiWork==='object' && Array.isArray(aiWork.projects)){
-    try{ const cA=aiWorkCard(aiWork); cA.style.order=7; colB.appendChild(cA); }catch(e){ console.error('AI work', e); }
+    try{ const cA=aiWorkCard(aiWork, aiActs); cA.style.order=7; colB.appendChild(cA); }catch(e){ console.error('AI work', e); }
   }
 }
 
 // PROJECTS
 async function vProjects(m){
+  const mySeq=renderSeq;
+  if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
   // Every open task is reachable here, including ones with no project, date or star (Inbox).
   { const today=todayStr();
@@ -981,6 +1101,10 @@ async function vProjects(m){
       for(const t of rows) list.appendChild(taskRow(t));
     };
     tc.querySelectorAll('.tfilters .chip').forEach(b=>b.onclick=()=>{ S.taskFilter=b.dataset.f; draw(); });
+    S.syncCounts=()=>{
+      tc.querySelectorAll('.tfilters .chip').forEach(b=>{ const f=FILTERS.find(x=>x[0]===b.dataset.f); b.textContent=f[1]+' '+S.tasksOpen.filter(f[2]).length; });
+      document.querySelectorAll('button.proj[data-pid]').forEach(b=>{ const c=b.querySelector('.open-n'); if(c) c.textContent=S.tasksOpen.filter(t=>t.project_id===b.dataset.pid).length+' open'; });
+    };
     search.addEventListener('input', ()=>{ S.taskQuery=search.value; draw(); });
     draw();
     m.appendChild(tc);
@@ -999,7 +1123,8 @@ async function vProjects(m){
         const b=document.createElement('button'); b.className='proj';
         b.innerHTML='<span class="dot" style="background:'+esc(a.color||'#888')+'"></span><span class="n">'+esc(p.name)+'</span>'+
           (p.status!=='active'?'<span class="chip">'+esc(p.status)+'</span>':'')+
-          '<span class="chip">'+(openByProj[p.id]||0)+' open</span>';
+          '<span class="chip open-n">'+(openByProj[p.id]||0)+' open</span>';
+        b.dataset.pid=p.id;
         b.onclick=()=>{ S.projDetail=p.id; render(); };
         card.appendChild(b);
       }
@@ -1024,6 +1149,7 @@ function newProjectModal(kind){
   };
 }
 async function vProject(m, pid){
+  const mySeq=renderSeq;
   const p=projById(pid); const a=areaById(p.area_id);
   // Open tasks are fetched on their own (no limit), so completed history can never push them out of view.
   const [openTasks, doneTasks, notes] = await Promise.all([
@@ -1031,6 +1157,7 @@ async function vProject(m, pid){
     qf(()=>sb.from('tasks').select('*').eq('project_id',pid).eq('status','done').order('completed_at',{ascending:false, nullsFirst:false}).limit(10), 'Completed tasks'),
     qf(()=>sb.from('coach_notes').select('*').eq('project_id',pid).neq('status','dismissed').order('created_at',{ascending:false}).limit(5), 'Notes'),
   ]);
+  if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
   const head=document.createElement('div'); head.className='card';
   head.innerHTML='<button class="small" style="color:var(--accent); margin-bottom:6px" id="back">‹ All projects</button>'+
@@ -1083,13 +1210,15 @@ const ONB_QS = [
   ['coaching','How should your coach talk to you — direct, encouraging, analytical? Anything else Claude should know about how you work best?'],
 ];
 async function vGoals(m){
+  const mySeq=renderSeq;
   const goals = await qf(()=>sb.from('goals').select('*').neq('status','dropped').order('created_at'), 'Goals');
+  if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
   const onboarded = S.profile.system_status?.onboarded || S.profile.onboarding_answers;
   const ob=document.createElement('div'); ob.className='card';
   if(!onboarded){
     ob.innerHTML='<h2>Onboarding</h2><div class="serif" style="margin-bottom:10px">Tell me about your goals and aspirations — I\'ll use this to shape your daily briefs, coaching, and priorities. Claude reviews your answers and refines your goals overnight.</div>'+
-      ONB_QS.map(([k,qtext])=>'<div class="onb-q"><div class="q">'+esc(qtext)+'</div><textarea id="onb-'+k+'"></textarea></div>').join('')+
+      ONB_QS.map(([k,qtext])=>'<div class="onb-q"><label class="q" for="onb-'+k+'" style="display:block">'+esc(qtext)+'</label><textarea id="onb-'+k+'"></textarea></div>').join('')+
       '<button class="btn" id="onb-go" style="width:100%">Save my goals</button>';
     m.appendChild(ob);
     $('#onb-go').onclick=async ()=>{
@@ -1127,14 +1256,18 @@ async function vGoals(m){
     for(const g of gs){
       const a=areaById(g.area_id);
       const d=document.createElement('div'); d.className='goal';
-      d.innerHTML='<div class="head"><span class="chip" style="background:'+esc(a?.color||'#888')+'22; color:'+esc(a?.color||'inherit')+'">'+esc(a?.name||'')+'</span>'+
+      d.innerHTML='<div class="head"><span class="chip" style="background:'+esc(a?.color||'#888')+'22; color:var(--ink); border-left:3px solid '+esc(a?.color||'#888')+'">'+esc(a?.name||'')+'</span>'+
         '<span style="flex:1">'+esc(g.title)+(g.status==='achieved'?' <span class="chip accent">achieved</span>':'')+'</span><span class="chip">'+esc(g.horizon)+'</span></div>'+
         '<div class="edit"><label class="small muted">Title</label><input class="g-title" value="'+esc(g.title)+'">'+
         '<label class="small muted" style="display:block; margin-top:8px">Progress note</label><textarea class="g-note" style="min-height:56px">'+esc(g.progress_note||'')+'</textarea>'+
         '<div class="row" style="margin-top:8px"><select class="g-horizon" style="width:auto">'+['yearly','quarterly','monthly','ongoing'].map(h=>'<option'+(g.horizon===h?' selected':'')+'>'+h+'</option>').join('')+'</select>'+
         '<select class="g-status" style="width:auto">'+['active','achieved','paused','dropped'].map(s=>'<option'+(g.status===s?' selected':'')+'>'+s+'</option>').join('')+'</select>'+
         '<button class="btn small" style="margin-left:auto">Save</button></div></div>';
-      d.querySelector('.head').onclick=()=>d.classList.toggle('open');
+      const gh=d.querySelector('.head');
+      gh.setAttribute('role','button'); gh.tabIndex=0; gh.setAttribute('aria-expanded','false');
+      const gtoggle=()=>{ const on=d.classList.toggle('open'); gh.setAttribute('aria-expanded', on?'true':'false'); };
+      gh.onclick=gtoggle;
+      gh.addEventListener('keydown', e=>{ if(e.target===gh && (e.key==='Enter'||e.key===' ')){ e.preventDefault(); gtoggle(); } });
       d.querySelector('.btn').onclick=async ()=>{
         const upd={title:d.querySelector('.g-title').value.trim(), progress_note:d.querySelector('.g-note').value.trim(), horizon:d.querySelector('.g-horizon').value, status:d.querySelector('.g-status').value, updated_at:new Date().toISOString()};
         await q(sb.from('goals').update(upd).eq('id',g.id),'Save goal'); toast('Goal saved'); render();
@@ -1201,7 +1334,7 @@ const TILE_GROUPS=[
   ['Markers',['hrv_watch','resting_hr_watch','resp_rate_watch','spo2','wrist_temp','readiness','weight']],
 ];
 const TABLE_ORDER=['sleep_hours_watch','deep_sleep_watch','rem_sleep_watch','core_sleep_watch','sleep_efficiency_watch','hrv_watch','resting_hr_watch','spo2','resp_rate_watch','wrist_temp','breathing_disturb','cardio_recovery','walking_hr','sleep_hours','sleep_score','readiness','hrv','resting_hr','resp_rate','deep_sleep','rem_sleep','sleep_efficiency','steps','flights','daylight_min','activity_score','active_cal','active_energy','exercise_min','stand_hours','vo2_max','workout','weight'];
-const SPARK_COLORS=['var(--accent)','var(--accent2)','var(--accent3)'];
+const SPARK_COLORS=['var(--accent)','var(--accent2)','var(--spark3)'];
 // vals is one entry per calendar day; null = no reading. Gaps stay gaps (the line breaks) instead of being closed up.
 function sparkline(vals,color){
   const have=vals.filter(v=>v!=null);
@@ -1226,6 +1359,7 @@ function sparkline(vals,color){
     '<circle cx="'+last[0]+'" cy="'+last[1]+'" r="2.3" fill="currentColor"/></svg>';
 }
 async function vHealth(m){
+  const mySeq=renderSeq;
   const today=todayStr();
   const since=new Date(Date.now()-34*864e5).toLocaleDateString('en-CA');
   const [logs, foods, pendingWO, labs] = await Promise.all([
@@ -1235,6 +1369,7 @@ async function vHealth(m){
     qf(()=>sb.from('lab_results').select('*').order('collected_on',{ascending:false}).order('created_at',{ascending:true}).limit(300), 'Labs'),
   ]);
   const haPending = pendingWO && pendingWO[0];
+  if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
 
   // Build date→metric map
@@ -1496,9 +1631,11 @@ function ringSVG(rings){
   return s+'</svg>';
 }
 async function vExercise(m){
+  const mySeq=renderSeq;
   const today=todayStr();
   const since=new Date(Date.now()-90*864e5).toLocaleDateString('en-CA');
   const logs=await qf(()=>sb.from('health_logs').select('*').gte('log_date',since).in('metric',['workout','exercise_min','active_energy','stand_hours','vo2_max']).order('log_date',{ascending:true}),'Exercise');
+  if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
   const goals={...RING_DEFAULTS, ...(S.profile.ring_goals||{})};
   const byDay={}, sessions=[];
@@ -1528,14 +1665,24 @@ async function vExercise(m){
       row.innerHTML='<div class="row"><span style="width:10px;height:10px;border-radius:50%;flex:none;background:'+rd.color+'"></span><strong>'+rd.name+'</strong><span class="small muted" style="margin-left:auto">arrives with your next phone sync</span></div>';
       leg.appendChild(row); continue;
     }
+    const usable=last30.filter(d=>val(d,rd.key)!=null).length;
     const met30=last30.filter(d=>met(d,rd)).length;
-    let streak=0; { let i=cal.length-1; if(!met(cal[i],rd)) i--; while(i>=0 && met(cal[i],rd)){ streak++; i--; } }
-    let best=0,run=0; for(const d of cal){ if(met(d,rd)){ run++; if(run>best)best=run; } else if(d!==today) run=0; }
+    // Days with no reading are unobserved, not failed: they neither extend nor break a streak (and are counted below).
+    let streak=0, gaps=0;
+    for(let i=cal.length-1;i>=0;i--){
+      const d=cal[i], v=val(d,rd.key);
+      if(v==null){ if(d!==today) gaps++; continue; }
+      if(met(d,rd)) streak++;
+      else if(d===today) continue;      // today is still in progress
+      else break;
+    }
+    if(streak===0) gaps=0;
+    let best=0,run=0; for(const d of cal){ const v=val(d,rd.key); if(v==null) continue; if(met(d,rd)){ run++; if(run>best)best=run; } else if(d!==today) run=0; }
     const tv=val(today,rd.key);
     row.innerHTML='<div class="row"><span style="width:10px;height:10px;border-radius:50%;flex:none;background:'+rd.color+'"></span><strong>'+rd.name+'</strong>'+
-      '<span class="mono small" style="margin-left:auto; font-variant-numeric:tabular-nums">'+(tv==null?'0':fmtI(tv))+' / '+goals[rd.gkey]+' '+rd.unit+'</span></div>'+
-      '<div class="small muted" style="margin-left:20px">closed '+met30+' of last 30 days'+
-      (streak>0?' · <span style="color:var(--good); font-weight:600">'+streak+'-day streak</span>':'')+
+      '<span class="mono small" style="margin-left:auto; font-variant-numeric:tabular-nums">'+(tv==null?'<span class="muted">awaiting sync</span> · goal '+goals[rd.gkey]+' '+rd.unit : fmtI(tv)+' / '+goals[rd.gkey]+' '+rd.unit)+'</span></div>'+
+      '<div class="small muted" style="margin-left:20px">closed '+met30+' of '+usable+' day'+(usable===1?'':'s')+' with data (last 30)'+
+      (streak>0?' · <span style="color:var(--good); font-weight:600">'+streak+'-day streak</span>'+(gaps?' <span title="Days without a reading are skipped, not counted as misses">('+gaps+' no-data day'+(gaps===1?'':'s')+' skipped)</span>':''):'')+
       (best>1?' · best '+best:'')+'</div>';
     leg.appendChild(row);
   }
@@ -1571,35 +1718,45 @@ async function vExercise(m){
   const tgt=plan.targets||{cardio:5, strength:2, flexibility:2};
   const c2=document.createElement('div'); c2.className='card';
   const wk=new Set(cal.slice(-7));
-  const wkSes=sessions.filter(s=>wk.has(s.log_date));
-  const wkMin=Math.round(wkSes.reduce((a,s)=>a+Number(s.value||0),0));
-  const wkKcal=Math.round(wkSes.reduce((a,s)=>a+(Number(s.details?.energy_kcal)||0),0));
-  const tally={cardio:0,strength:0,flexibility:0,other:0};
-  for(const s of wkSes) tally[wCat(s.details?.type)]++;
-  c2.innerHTML='<h2>Exercise sessions</h2>'+
-    '<div class="row" style="flex-wrap:wrap; gap:6px; margin-bottom:4px">'+
-      '<span class="chip accent">'+wkSes.length+' session'+(wkSes.length===1?'':'s')+' · last 7 days</span>'+
-      '<span class="chip">'+wkMin.toLocaleString()+' min</span>'+
-      (wkKcal?'<span class="chip">'+wkKcal.toLocaleString()+' kcal</span>':'')+'</div>'+
-    '<div class="small muted" style="margin-bottom:6px">vs plan: cardio '+tally.cardio+'/'+tgt.cardio+' · strength '+tally.strength+'/'+tgt.strength+' · stretch '+tally.flexibility+'/'+tgt.flexibility+'</div>';
+  const monStr=(()=>{ const t=new Date(today+'T12:00:00'); t.setDate(t.getDate()-((t.getDay()+6)%7)); return t.toLocaleDateString('en-CA'); })();
+  // A tap on the plan logs a manual workout. If the watch later records the same kind of session that day, the watch
+  // record wins and the manual one stops counting, so a day is never counted twice.
+  const isPlanCheck=x=>x.source==='self' && x.details?.from==='plan_check';
+  const covered=x=>isPlanCheck(x) && sessions.some(w=>w!==x && !isPlanCheck(w) && w.log_date===x.log_date && wCat(w.details?.type)===wCat(x.details?.type) && Number(w.value)>=10);
   const cutoff=cal[Math.max(0,cal.length-14)];
-  const recent=sessions.filter(s=>s.log_date>=cutoff)
-    .sort((a,b)=> a.log_date===b.log_date ? String(b.details?.start||'').localeCompare(String(a.details?.start||'')) : (a.log_date<b.log_date?1:-1));
-  if(!recent.length) c2.innerHTML+='<div class="empty">No sessions in the last two weeks. They arrive automatically from your watch, or log one below.</div>';
-  for(const s of recent){
-    const [cl,cc]=WCAT_CHIP[wCat(s.details?.type)];
-    const tm=String(s.details?.start||'').slice(11,16);
-    const d=document.createElement('div'); d.className='task';
-    d.innerHTML='<div class="t"><div>'+esc(s.details?.type||'Workout')+' <span class="chip '+cc+'">'+cl+'</span>'+(s.source==='self'?' <span class="chip">self</span>':'')+'</div>'+
-      '<div class="meta"><span class="small muted">'+fmtD(s.log_date)+(tm?' · '+tm:'')+'</span><span class="chip">'+Math.round(s.value)+' min</span>'+
-      (s.details?.energy_kcal?'<span class="chip">'+Math.round(s.details.energy_kcal)+' kcal</span>':'')+
-      (s.details?.avg_hr?'<span class="chip">'+Math.round(s.details.avg_hr)+' bpm avg</span>':'')+'</div></div>';
-    c2.appendChild(d);
-  }
+  c2.innerHTML='<h2>Exercise sessions</h2><div id="ex-sum"></div>';
   const ql=document.createElement('div');
   ql.innerHTML='<hr class="sep"><button class="btn ghost small" id="ex-addwo">+ Log a workout manually</button><div id="qform"></div>';
   c2.appendChild(ql);
   ql.querySelector('#ex-addwo').onclick=()=>healthForm('workout');
+  function paintSessions(){
+    const box=c2.querySelector('#ex-sum'); box.innerHTML='';
+    const counted=sessions.filter(x=>!covered(x));
+    const wkSes=counted.filter(x=>wk.has(x.log_date));
+    const wkMin=Math.round(wkSes.reduce((a,x)=>a+Number(x.value||0),0));
+    const wkKcal=Math.round(wkSes.reduce((a,x)=>a+(Number(x.details?.energy_kcal)||0),0));
+    const tally={cardio:0,strength:0,flexibility:0,other:0};
+    for(const x of counted) if(x.log_date>=monStr) tally[wCat(x.details?.type)]++;
+    box.innerHTML='<div class="row" style="flex-wrap:wrap; gap:6px; margin-bottom:4px">'+
+        '<span class="chip accent">'+wkSes.length+' session'+(wkSes.length===1?'':'s')+' · last 7 days</span>'+
+        '<span class="chip">'+wkMin.toLocaleString()+' min</span>'+
+        (wkKcal?'<span class="chip">'+wkKcal.toLocaleString()+' kcal</span>':'')+'</div>'+
+      '<div class="small muted" style="margin-bottom:6px">vs plan this week (since '+fmtD(monStr)+'): cardio '+tally.cardio+'/'+tgt.cardio+' · strength '+tally.strength+'/'+tgt.strength+' · stretch '+tally.flexibility+'/'+tgt.flexibility+'</div>';
+    const recent=sessions.filter(x=>x.log_date>=cutoff)
+      .sort((a,b)=> a.log_date===b.log_date ? String(b.details?.start||'').localeCompare(String(a.details?.start||'')) : (a.log_date<b.log_date?1:-1));
+    if(!recent.length) box.innerHTML+='<div class="empty">No sessions in the last two weeks. They arrive automatically from your watch, or log one below.</div>';
+    for(const x of recent){
+      const [cl,cc]=WCAT_CHIP[wCat(x.details?.type)];
+      const tm=String(x.details?.start||'').slice(11,16);
+      const d=document.createElement('div'); d.className='task'; if(covered(x)) d.style.opacity='.55';
+      d.innerHTML='<div class="t"><div>'+esc(x.details?.type||'Workout')+' <span class="chip '+cc+'">'+cl+'</span>'+(x.source==='self'?' <span class="chip">self</span>':'')+(covered(x)?' <span class="chip">covered by watch</span>':'')+'</div>'+
+        '<div class="meta"><span class="small muted">'+fmtD(x.log_date)+(tm?' · '+tm:'')+'</span><span class="chip">'+Math.round(x.value)+' min</span>'+
+        (x.details?.energy_kcal?'<span class="chip">'+Math.round(x.details.energy_kcal)+' kcal</span>':'')+
+        (x.details?.avg_hr?'<span class="chip">'+Math.round(x.details.avg_hr)+' bpm avg</span>':'')+'</div></div>';
+      box.appendChild(d);
+    }
+  }
+  paintSessions();
 
   // ---- Weekly plan (lives in user_profile.exercise_plan; Claude maintains it) ----
   const c3=document.createElement('div'); c3.className='card';
@@ -1607,7 +1764,7 @@ async function vExercise(m){
   if(plan.cardio_md || plan.strength_md || plan.flexibility_md || (Array.isArray(plan.schedule)&&plan.schedule.length)){
     // This week's checklist: watch-recorded workouts check themselves off; tap to log the rest.
     if(Array.isArray(plan.schedule)&&plan.schedule.length){
-      c3.innerHTML+='<div class="small muted" style="margin-bottom:4px">Tap a day to mark it done — workouts recorded on your watch check themselves off.</div>';
+      c3.innerHTML+='<div class="small muted" style="margin-bottom:4px">Tap a day to log it with the planned duration (tap again to undo). Workouts recorded on your watch check themselves off and replace a manual entry.</div>';
       const DOW=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
       const t=new Date(today+'T12:00:00');
       const mon=new Date(t); mon.setDate(t.getDate()-((t.getDay()+6)%7));
@@ -1618,33 +1775,50 @@ async function vExercise(m){
         const date=d.toLocaleDateString('en-CA');
         const cat=s.cat||wCat(s.plan);
         const future=date>today, isToday=date===today;
-        const manual=sessions.find(x=>x.log_date===date && x.source==='self' && x.details?.plan_slot===idx);
-        const auto=!manual && sessions.some(x=>x.log_date===date && wCat(x.details?.type)===cat && Number(x.value)>=10);
-        const done=!!manual||auto;
         const row=document.createElement('div');
-        row.className='task tappable planrow'+(done?' done':'');
-        row.setAttribute('role','button'); row.tabIndex=0;
-        row.setAttribute('aria-label',(done?'Done: ':'Mark done: ')+(s.plan||''));
+        row.setAttribute('role','checkbox'); row.tabIndex=0;
+        row.setAttribute('aria-label',(s.day||'')+': '+(s.plan||''));
         if(future) row.style.opacity='.45';
         row.innerHTML='<span class="box" aria-hidden="true">✓</span><div class="t"><div>'+esc(s.plan||'')+'</div>'+
           '<div class="meta"><span class="small muted">'+esc(s.day||'')+' · '+fmtD(date)+'</span>'+
-          (isToday?'<span class="chip accent">today</span>':'')+
-          (auto?'<span class="chip">from your watch</span>':'')+'</div></div>';
+          (isToday?'<span class="chip accent">today</span>':'')+'<span class="pr-st"></span></div></div>';
+        // Done = you tapped it (manual) or the watch recorded the same kind of session that day (a suggestion that shows its session).
+        const stateOf=()=>{
+          const watch=sessions.find(x=>!isPlanCheck(x) && x.log_date===date && wCat(x.details?.type)===cat && Number(x.value)>=10) || null;
+          const manual=!watch ? sessions.find(x=>x.log_date===date && x.source==='self' && x.details?.plan_slot===idx) : null;
+          return {manual, watch};
+        };
+        const paint=()=>{
+          const {manual,watch}=stateOf(); const done=!!manual||!!watch;
+          row.className='task tappable planrow'+(done?' done':'');
+          row.setAttribute('aria-checked', done?'true':'false');
+          row.querySelector('.pr-st').innerHTML = watch ? '<span class="chip">from your watch · '+esc(watch.details?.type||'Workout')+' '+Math.round(watch.value)+' min</span>'
+            : manual ? '<span class="chip">logged '+Math.round(manual.value)+' min</span>' : '';
+        };
+        paint();
         let busy=false;
         const tap=async ()=>{
-          if(busy) return; busy=true;
+          if(busy) return;
+          const {manual,watch}=stateOf();
+          if(future){ toast('That one\'s later this week'); return; }
+          if(watch){ toast('Already recorded by your watch ✓'); return; }
+          busy=true;
           try{
-            if(future){ toast('That one\'s later this week'); }
-            else if(auto){ toast('Already logged from your watch ✓'); }
-            else if(manual){
-              await q(sb.from('health_logs').delete().eq('id',manual.id),'Un-log');
-              toast('Unchecked'); render(); return;
+            if(manual){
+              // Undo: drop it on screen first, restore it if the delete fails.
+              sessions.splice(sessions.indexOf(manual),1); paint(); paintSessions();
+              try{ if(manual.id) await q(sb.from('health_logs').delete().eq('id',manual.id),'Un-log'); toast('Unchecked'); }
+              catch(e){ sessions.push(manual); paint(); paintSessions(); }
             } else {
               const mins=Number(s.min)||(cat==='cardio'?60:(cat==='flexibility'?20:25));
               const type=s.type||(cat==='cardio'?'Walk':(cat==='flexibility'?'Stretching':'Weight lifting'));
-              await q(sb.from('health_logs').insert({log_date:date, metric:'workout', value:mins, unit:'min', source:'self',
-                details:{type, intensity:'moderate', plan_slot:idx, plan_day:s.day, from:'plan_check'}}),'Log workout');
-              toast('Logged ✓ — tap again to undo'); render(); return;
+              const rec={log_date:date, metric:'workout', value:mins, unit:'min', source:'self', details:{type, intensity:'moderate', plan_slot:idx, plan_day:s.day, from:'plan_check'}};
+              const local={...rec, id:null}; sessions.push(local); paint(); paintSessions();
+              try{
+                const saved=await q(sb.from('health_logs').insert(rec).select().single(),'Log workout');
+                if(saved && saved.id) local.id=saved.id;
+                toast('Logged '+mins+' min ✓ — tap again to undo');
+              }catch(e){ sessions.splice(sessions.indexOf(local),1); paint(); paintSessions(); }
             }
           }finally{ busy=false; }
         };
@@ -1672,7 +1846,10 @@ async function vExercise(m){
   const cum=new Set(['exercise_min','active_energy','stand_hours','workout']);
   const exDays=Object.keys(byDay).sort();
   const dFor=k=>cum.has(k)? exDays.filter(d=>d<today) : exDays;
-  const ser=(k,n)=>{ const ds=dFor(k).slice(-n); return ds.map(d=>byDay[d][k]).filter(v=>v!=null); };
+  // Fixed calendar windows (ending yesterday for totals that accrue through the day); missing days stay gaps.
+  const winDays=(k,n)=>{ const end=new Date(today+'T12:00:00'); if(cum.has(k)) end.setDate(end.getDate()-1); const out=[]; for(let i=n-1;i>=0;i--){ const d=new Date(end); d.setDate(d.getDate()-i); out.push(d.toLocaleDateString('en-CA')); } return out; };
+  const win=(k,n)=>winDays(k,n).map(d=>{ const v=byDay[d]?.[k]; return v==null?null:v; });
+  const ser=(k,n)=>win(k,n).filter(v=>v!=null);
   const av=a=>a.length? a.reduce((x,y)=>x+y,0)/a.length : null;
   const lat=k=>{ const ds=dFor(k); for(let i=ds.length-1;i>=0;i--){ const v=byDay[ds[i]][k]; if(v!=null) return v; } return null; };
   const fmtN=(v,dec)=> v==null?'—' : (dec? (Math.round(v*10)/10).toLocaleString(undefined,{minimumFractionDigits:dec,maximumFractionDigits:dec}) : Math.round(v).toLocaleString());
@@ -1683,7 +1860,9 @@ async function vExercise(m){
   for(const key of ['exercise_min','active_energy','stand_hours','workout','vo2_max']){
     const cfg=HMETRICS[key]; const lv=lat(key); if(lv==null) continue;
     any=true;
-    const a7=av(ser(key,7)), a30=av(ser(key,30));
+    const s7=ser(key,7), s30=ser(key,30);
+    const a7=av(s7), a30=av(s30);
+    const cov=(n,tot)=> n>=tot ? '' : ' <span title="'+n+' of '+tot+' days have a reading">('+n+'/'+tot+')</span>';
     let cls='flat', arrow='→';
     if(a7!=null && a30!=null && Math.abs(a7-a30) > Math.abs(a30)*0.01){
       const up=a7>a30; arrow=up?'↑':'↓';
@@ -1692,8 +1871,8 @@ async function vExercise(m){
     const tile=document.createElement('div'); tile.className='mtile';
     tile.innerHTML='<div class="lab">'+cfg.label+'</div>'+
       '<div class="val">'+fmtN(lv,cfg.dec)+(cfg.unit?'<span class="u">'+cfg.unit+'</span>':'')+'</div>'+
-      sparkline(ser(key,14),SPARK_COLORS[ci++%3])+
-      '<div class="sub"><span class="delta '+cls+'">'+arrow+' 7d '+fmtN(a7,cfg.dec)+'</span><span>· 30d '+fmtN(a30,cfg.dec)+'</span></div>';
+      sparkline(win(key,14),SPARK_COLORS[ci++%3])+
+      '<div class="sub"><span class="delta '+cls+'">'+arrow+' 7d '+fmtN(a7,cfg.dec)+'</span>'+cov(s7.length,7)+'<span>· 30d '+fmtN(a30,cfg.dec)+'</span>'+cov(s30.length,30)+'</div>';
     grid.appendChild(tile);
   }
   if(any) m.appendChild(cT);
@@ -1717,11 +1896,13 @@ const PROMPTS=[
   'What did your energy feel like today, and what shaped it?',
 ];
 async function vReflect(m){
+  const mySeq=renderSeq;
   const results = await Promise.all([
     qf(()=>sb.from('reflections').select('*').order('created_at',{ascending:false}).limit(10), 'Reflections'),
     qf(()=>sb.from('gratitude_logs').select('*').order('entry_date',{ascending:false}).limit(40), 'Gratitude'),
   ]);
   const entries=results[0], glogs=results[1];
+  if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
   const gToday=glogs.find(r=>r.entry_date===todayStr());
   const have=new Set(glogs.map(r=>r.entry_date));
@@ -1732,8 +1913,24 @@ async function vReflect(m){
   const gc=document.createElement('div'); gc.className='card';
   gc.innerHTML='<h2>Gratitude'+(streak>0?'<span class="spacer"></span><span class="chip accent">'+streak+'-day streak</span>':'')+'</h2>';
   if(gToday){
-    gc.innerHTML+='<div class="serif" style="line-height:1.7">'+(Array.isArray(gToday.items)?gToday.items:[]).map(i=>'<div>• '+esc(i)+'</div>').join('')+'</div>'+
-      '<div class="small muted" style="margin-top:6px">Logged for today ✓</div>';
+    const gItems=Array.isArray(gToday.items)?gToday.items:[];
+    gc.innerHTML+='<div id="gr-view"><div class="serif" style="line-height:1.7">'+gItems.map(i=>'<div>• '+esc(i)+'</div>').join('')+'</div>'+
+      '<div class="row" style="margin-top:6px"><span class="small muted">Logged for today ✓</span><button class="small" id="gr-edit" style="margin-left:auto; color:var(--accent)">Edit</button></div></div>';
+    gc.querySelector('#gr-edit').onclick=()=>{
+      const box=gc.querySelector('#gr-view');
+      box.innerHTML=[0,1,2].map(i=>'<input class="gr-e" aria-label="Gratitude '+(i+1)+'" placeholder="'+(i+1)+'." value="'+esc(gItems[i]||'')+'"'+(i?' style="margin-top:8px"':'')+'>').join('')+
+        '<div class="row" style="margin-top:10px; gap:8px"><button class="btn small" id="gr-esave">Save changes</button><button class="btn ghost small" id="gr-ecancel">Cancel</button></div>';
+      box.querySelector('.gr-e').focus();
+      box.querySelector('#gr-ecancel').onclick=()=>render();
+      const sv=box.querySelector('#gr-esave');
+      sv.onclick=async ()=>{
+        const items=[...box.querySelectorAll('.gr-e')].map(i=>i.value.trim()).filter(Boolean);
+        if(!items.length){ toast('Write at least one'); return; }
+        if(sv.disabled) return; sv.disabled=true;
+        try{ await q(sb.from('gratitude_logs').upsert({entry_date:todayStr(), items}, {onConflict:'entry_date'}),'Save gratitude'); toast('Updated'); render(); }
+        catch(e){ sv.disabled=false; }
+      };
+    };
   } else {
     gc.innerHTML+='<div class="small muted" style="margin-bottom:8px">Before bed: three things from today you\'re grateful for.</div>'+
       '<input class="gr-i" placeholder="1."><input class="gr-i" placeholder="2." style="margin-top:8px"><input class="gr-i" placeholder="3." style="margin-top:8px">'+
@@ -1781,52 +1978,120 @@ async function vReflect(m){
 
   const c2=document.createElement('div'); c2.className='card';
   c2.innerHTML='<h2>One-minute breather</h2><div class="small muted">Box breathing — in 4, hold 4, out 4, hold 4.</div>'+
-    '<div id="breath-circle">Start</div><button class="btn ghost small" id="br-go" style="display:block; margin:0 auto">Begin</button>';
+    '<div id="breath-circle" role="status" aria-live="polite">Start</div><button class="btn ghost small" id="br-go" style="display:block; margin:0 auto">Begin</button>';
   m.appendChild(c2);
   let breathing=false;
   $('#br-go').onclick=async ()=>{
-    if(breathing) return; breathing=true;
+    const btn=$('#br-go');
+    if(breathing){ breathing=false; return; }   // second tap = Stop
+    breathing=true; btn.textContent='Stop';
     const c=$('#breath-circle'); const phases=[['Breathe in',1.35],['Hold',1.35],['Breathe out',1],['Hold',1]];
-    for(let cycle=0; cycle<4 && breathing; cycle++){
+    let finished=true;
+    outer: for(let cycle=0; cycle<4; cycle++){
       for(const [label,scale] of phases){
-        if(!document.getElementById('breath-circle')) { breathing=false; return; }
+        if(!breathing || !document.getElementById('breath-circle')){ finished=false; break outer; }
         c.textContent=label; c.style.transform='scale('+scale+')';
         await new Promise(r=>setTimeout(r,4000));
       }
     }
-    if(document.getElementById('breath-circle')){ c.textContent='Done ✓'; c.style.transform='scale(1)'; }
+    if(document.getElementById('breath-circle')){ c.textContent=finished?'Done ✓':'Stopped'; c.style.transform='scale(1)'; btn.textContent='Begin'; }
     breathing=false;
   };
 
   if(entries.length){
+    const MOODS=['😞','😕','😐','🙂','😄'];
     const c3=document.createElement('div'); c3.className='card';
-    c3.innerHTML='<h2>Recent entries</h2>';
-    for(const e of entries){
+    c3.innerHTML='<h2>Entries</h2><div id="rf-list"></div>';
+    const list=c3.querySelector('#rf-list');
+    // One entry: collapsed summary, expandable, editable in place. Unsaved edits are kept as a draft per entry.
+    const entryEl=e=>{
       const d=document.createElement('div'); d.className='note rentry';
-      const raw=(e.content_md||e.prompt||'').replace(/\s+/g,' ').trim();
-      const snip=raw.length>90? raw.slice(0,90)+'…' : raw;
-      d.innerHTML='<button class="rhead" aria-expanded="false">'+
-        '<span class="small muted" style="white-space:nowrap">'+fmtD(e.entry_date)+(e.mood?' · '+['😞','😕','😐','🙂','😄'][e.mood-1]:'')+'</span>'+
-        '<span class="small muted snip">'+esc(snip)+'</span>'+
-        '<svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>'+
-        '<div class="rbody">'+
-        (e.prompt?'<div class="small muted" style="font-style:italic">'+esc(e.prompt)+'</div>':'')+
-        (e.content_md?'<div class="body">'+md(e.content_md)+'</div>':'')+'</div>';
-      const head=d.querySelector('.rhead');
-      head.onclick=()=>{ const open=d.classList.toggle('open'); head.setAttribute('aria-expanded', open?'true':'false'); };
-      c3.appendChild(d);
-    }
+      const dKey='reflect.edit.'+e.id;
+      const draw=()=>{
+        const raw=(e.content_md||e.prompt||'').replace(/\s+/g,' ').trim();
+        const snip=raw.length>90? raw.slice(0,90)+'…' : raw;
+        d.innerHTML='<button class="rhead" aria-expanded="'+(d.classList.contains('open')?'true':'false')+'">'+
+          '<span class="small muted" style="white-space:nowrap">'+fmtD(e.entry_date)+(e.mood?' · '+MOODS[e.mood-1]:'')+'</span>'+
+          '<span class="small muted snip">'+esc(snip)+'</span>'+
+          '<svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>'+
+          '<div class="rbody">'+
+          (e.prompt?'<div class="small muted" style="font-style:italic">'+esc(e.prompt)+'</div>':'')+
+          (e.content_md?'<div class="body">'+md(e.content_md)+'</div>':'<div class="small muted">No text, mood only.</div>')+
+          '<div style="margin-top:8px"><button class="btn ghost small re-edit">Edit</button></div></div>';
+        const head=d.querySelector('.rhead');
+        head.onclick=()=>{ const open=d.classList.toggle('open'); head.setAttribute('aria-expanded', open?'true':'false'); };
+        d.querySelector('.re-edit').onclick=edit;
+      };
+      const edit=()=>{
+        const body=d.querySelector('.rbody');
+        const saved=getDraft(dKey);
+        let mood=(saved && typeof saved==='object' && 'mood' in saved) ? saved.mood : e.mood;
+        body.innerHTML=(e.prompt?'<div class="small muted" style="font-style:italic; margin-bottom:6px">'+esc(e.prompt)+'</div>':'')+
+          '<textarea class="re-text" aria-label="Edit entry" style="min-height:120px"></textarea>'+
+          '<div class="row" style="margin-top:10px"><div class="mood re-mood">'+[1,2,3,4,5].map(i=>'<button data-m="'+i+'" aria-label="Mood '+i+'">'+MOODS[i-1]+'</button>').join('')+'</div></div>'+
+          '<div class="row" style="margin-top:10px; gap:8px"><button class="btn small re-save">Save changes</button><button class="btn ghost small re-cancel">Cancel</button></div>';
+        const ta=body.querySelector('.re-text');
+        ta.value = (saved && typeof saved==='object' && typeof saved.text==='string') ? saved.text : (e.content_md||'');
+        const keep=()=>{
+          const changed = ta.value!==(e.content_md||'') || (mood||null)!==(e.mood||null);
+          setDraft(dKey, changed ? {text:ta.value, mood} : null);
+        };
+        ta.addEventListener('input', keep);
+        const paint=()=>body.querySelectorAll('.re-mood button').forEach(x=>{ const on=Number(x.dataset.m)===mood; x.classList.toggle('on',on); x.setAttribute('aria-pressed', on?'true':'false'); });
+        paint();
+        body.querySelectorAll('.re-mood button').forEach(b=>b.onclick=()=>{ const v=Number(b.dataset.m); mood = mood===v ? null : v; paint(); keep(); });
+        d.classList.add('open'); d.querySelector('.rhead').setAttribute('aria-expanded','true');
+        ta.focus();
+        body.querySelector('.re-cancel').onclick=()=>{
+          if((ta.value!==(e.content_md||'') || (mood||null)!==(e.mood||null)) && !confirm('Discard your changes to this entry?')) return;
+          setDraft(dKey,null); draw();
+        };
+        const sv=body.querySelector('.re-save');
+        sv.onclick=async ()=>{
+          const text=ta.value.trim();
+          if(!text && !mood){ toast('An entry needs some text or a mood'); return; }
+          if(sv.disabled) return; sv.disabled=true;
+          try{
+            await q(sb.from('reflections').update({content_md:text||null, mood:mood||null}).eq('id',e.id),'Save entry');
+            e.content_md=text||null; e.mood=mood||null; setDraft(dKey,null);
+            draw(); toast('Entry updated');
+          }catch(err){ sv.disabled=false; }
+        };
+      };
+      draw();
+      const pending=getDraft(dKey);
+      if(pending && typeof pending==='object') edit();   // an unfinished edit reopens where you left it
+      return d;
+    };
+    for(const e of entries) list.appendChild(entryEl(e));
+    // The first page is 10 entries; "Show older" fetches the next page in place.
+    const PAGE=10;
+    let oldest=entries[entries.length-1], more=entries.length>=PAGE;
+    const moreBtn=document.createElement('button'); moreBtn.className='btn ghost small'; moreBtn.style.cssText='display:block; margin:12px auto 0'; moreBtn.textContent='Show older entries';
+    moreBtn.onclick=async ()=>{
+      if(moreBtn.disabled) return; moreBtn.disabled=true;
+      try{
+        const next=await q(sb.from('reflections').select('*').lt('created_at', oldest.created_at).order('created_at',{ascending:false}).limit(PAGE),'Older entries');
+        for(const e of next) list.appendChild(entryEl(e));
+        if(next.length) oldest=next[next.length-1];
+        if(next.length<PAGE){ more=false; moreBtn.remove(); if(!next.length) toast('That is everything'); }
+        else moreBtn.disabled=false;
+      }catch(err){ moreBtn.disabled=false; }
+    };
+    if(more) c3.appendChild(moreBtn);
     m.appendChild(c3);
   }
 }
 
 // COACH
 async function vCoach(m){
+  const mySeq=renderSeq;
   const [notes, inbox, wos] = await Promise.all([
     qf(()=>sb.from('coach_notes').select('*').neq('status','dismissed').order('created_at',{ascending:false}).limit(20), 'Coach notes'),
     qf(()=>sb.from('claude_inbox').select('*').order('created_at',{ascending:false}).limit(10), 'Inbox'),
     qf(()=>sb.from('work_orders').select('*').neq('status','archived').order('created_at',{ascending:false}).limit(8), 'Work orders'),
   ]);
+  if(mySeq!==renderSeq) return;   // a newer render started while this view was loading
   m.innerHTML='';
 
   // Work orders: delegate real production work
@@ -1901,7 +2166,45 @@ async function vCoach(m){
 }
 
 // ------- modal & settings -------
-function openModal(html){ $('#modal').innerHTML=html; $('#modal-bg').classList.add('on'); }
+// ------- dialog + field labelling -------
+let modalOpener=null;
+const FIELD_NAMES={'cap-proj':'Project','cap-due':'Plan for','fd-meal':'Meal','wo-proj':'Project','pt-due':'Due by','np-area':'Area','g-horizon':'Goal horizon','g-status':'Goal status','g-title':'Goal title','g-note':'Progress note','ng-area':'Area','ng-title':'New goal'};
+function labelFields(root){
+  if(!root) return;
+  root.querySelectorAll('label:not([for])').forEach(l=>{ const n=l.nextElementSibling; if(n && /^(INPUT|SELECT|TEXTAREA)$/.test(n.tagName) && n.id) l.htmlFor=n.id; });
+  root.querySelectorAll('input,select,textarea').forEach(el=>{
+    if(el.type==='hidden' || el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || (el.labels && el.labels.length)) return;
+    const byClass=(el.className&&typeof el.className==='string') ? el.className.split(/\s+/).map(c=>FIELD_NAMES[c]).find(Boolean) : null;
+    const name=FIELD_NAMES[el.id] || byClass || el.getAttribute('placeholder') || el.title;
+    if(name) el.setAttribute('aria-label', String(name).replace(/[….]+$/,''));
+  });
+}
+{ let queued=false;
+  new MutationObserver(()=>{ if(queued) return; queued=true; requestAnimationFrame(()=>{ queued=false; labelFields($('#main')); }); })
+    .observe($('#main'), {childList:true, subtree:true}); }
+function openModal(html){
+  const mb=$('#modal-bg'), md_=$('#modal');
+  if(!mb.classList.contains('on')) modalOpener=document.activeElement;
+  md_.innerHTML=html;
+  md_.setAttribute('role','dialog'); md_.setAttribute('aria-modal','true'); md_.tabIndex=-1;
+  const h=md_.querySelector('h3'); if(h){ h.id='modal-title'; md_.setAttribute('aria-labelledby','modal-title'); } else md_.removeAttribute('aria-labelledby');
+  const x=document.createElement('button'); x.type='button'; x.className='modal-x'; x.setAttribute('aria-label','Close'); x.textContent='×'; x.onclick=()=>closeModal();
+  md_.prepend(x);
+  labelFields(md_);
+  mb.classList.add('on');
+  $('#shell').inert=true;   // everything behind the dialog is unreachable by keyboard and screen reader
+  const first=md_.querySelector('input,textarea,select,button:not(.modal-x)'); (first||md_).focus({preventScroll:true});
+}
+document.addEventListener('keydown', e=>{
+  if(!$('#modal-bg').classList.contains('on')) return;
+  if(e.key==='Escape'){ e.preventDefault(); closeModal(); return; }
+  if(e.key!=='Tab') return;
+  const f=[...$('#modal').querySelectorAll('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')].filter(el=>el.offsetParent!==null);
+  if(!f.length){ e.preventDefault(); return; }
+  const a=document.activeElement, i=f.indexOf(a);
+  if(e.shiftKey && (i<=0)){ e.preventDefault(); f[f.length-1].focus(); }
+  else if(!e.shiftKey && (i===f.length-1 || i<0)){ e.preventDefault(); f[0].focus(); }
+});
 function closeModal(){
   // A live transcript is only let go after a confirmed save: every way out of the voice modal goes through saveLive().
   if(liveLog.some(l=>l.who==='me')){ saveLive(); return; }
@@ -1910,6 +2213,9 @@ function closeModal(){
   stopVoice();
   liveCleanup();
   $('#modal-bg').classList.remove('on');
+  $('#shell').inert=false;
+  const op=modalOpener; modalOpener=null;
+  if(op && document.contains(op) && op.focus) op.focus({preventScroll:true});   // focus returns to what opened the dialog
 }
 
 // ------- voice capture -------
@@ -2119,6 +2425,51 @@ function setHeader(){
   const now=new Date();
   $('#hdr-date').textContent = now.toLocaleDateString('en-US',{weekday:'long', month:'long', day:'numeric', year:'numeric'});
 }
+// Keeps the data and the date current without disturbing what you're doing. It refreshes quietly when you come back to the
+// app after a while, when the date rolls over, or when the connection returns, and waits while a save is running or you
+// have typed something that isn't saved. Failures are silent and the old content stays.
+let loadedDate=todayStr(), lastSync=Date.now(), hiddenAt=null, needRefresh=false, refreshing=false;
+function userBusy(){
+  if(pendingQ>0) return true;
+  if($('#modal-bg').classList.contains('on')) return true;
+  const draftBound=new Set(['cap-task','cap-note','rf-text']);
+  for(const el of document.querySelectorAll('#main input, #main textarea')){
+    if(el.type==='search'||el.type==='date'||el.type==='checkbox'||el.type==='radio') continue;
+    if(draftBound.has(el.id) || el.classList.contains('gr-i')) continue;   // restored from a saved draft after the refresh
+    if((el.value||'').trim()) return true;
+  }
+  return false;
+}
+async function refreshNow(){
+  if(refreshing || document.visibilityState==='hidden') return;
+  if(userBusy()){ needRefresh=true; return; }
+  refreshing=true; silentReads=true;
+  try{
+    const epoch=writeEpoch;
+    const core=await fetchCore();
+    if(epoch!==writeEpoch || userBusy()){ needRefresh=true; return; }   // something was saved or typed meanwhile
+    applyCore(core); lastSync=Date.now(); needRefresh=false;
+    if(todayStr()!==loadedDate){ loadedDate=todayStr(); setHeader(); }
+    await render();
+  }catch(e){ needRefresh=true; }
+  finally{ silentReads=false; refreshing=false; }
+}
+function initAutoRefresh(){
+  const STALE_MS=2*60*1000;
+  document.addEventListener('visibilitychange', ()=>{
+    if(document.visibilityState==='hidden'){ hiddenAt=Date.now(); return; }
+    if((hiddenAt && Date.now()-hiddenAt>=STALE_MS) || todayStr()!==loadedDate){ needRefresh=true; refreshNow(); }
+    hiddenAt=null;
+  });
+  window.addEventListener('pageshow', e=>{ if(e.persisted){ needRefresh=true; refreshNow(); } });
+  window.addEventListener('online', ()=>{ if(Date.now()-lastSync>=STALE_MS){ needRefresh=true; refreshNow(); } });
+  // Every 30 seconds: catch midnight in a tab that stays open, and retry a refresh that was waiting on a save or draft.
+  setInterval(()=>{
+    if(document.visibilityState!=='visible') return;
+    if(todayStr()!==loadedDate) needRefresh=true;
+    if(needRefresh) refreshNow();
+  }, 30000);
+}
 async function start(){
   const { data:{ session } } = await sb.auth.getSession();
   if(!session){
@@ -2145,6 +2496,7 @@ async function start(){
   }
   const h=location.hash.replace('#','');
   setTab(TABS.some(t=>t[0]===h)?h:'today');
+  initAutoRefresh();
 }
 if('serviceWorker' in navigator){ navigator.serviceWorker.register('sw.js').catch(()=>{}); }
 start();
