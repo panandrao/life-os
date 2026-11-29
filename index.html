@@ -709,14 +709,59 @@ function briefLeads(src, n=3){
   const plain=text.replace(/^#+.*$/gm,'').replace(/\*+/g,'').replace(/\s+/g,' ').trim();
   return plain? [plain.length>220? plain.slice(0,217).replace(/\s+\S*$/,'')+'…' : plain] : [];
 }
+// AI WORK: a read-only summary that the AI Work Tracker on the Mac sends to the ai_work_status table
+// (through the ai-work-sync function). This page only reads it. Every value in it is text that came
+// from outside this page, so every value goes through esc() before it is put into HTML.
+function aiWorkCard(aw){
+  const arr = v => Array.isArray(v) ? v : [];
+  const projs = arr(aw.projects).filter(p => p && typeof p==='object');
+  const made = new Date(Number(aw.generatedAt)||0), known = made.getTime()>0;
+  const sameDay = known && made.toDateString()===new Date().toDateString();
+  const asOf = !known ? '' : sameDay ? made.toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) : made.toLocaleDateString('en-US',{month:'short', day:'numeric'});
+  const asOfFull = known ? made.toLocaleString('en-US',{weekday:'short', month:'short', day:'numeric', hour:'numeric', minute:'2-digit'}) : '';
+  const old = known && Date.now()-made.getTime() > 36*3600*1000;   // older than a day and a half: the chip turns amber
+  const waiting = projs.flatMap(p => arr(p.waiting).filter(w => w && typeof w==='object').map(w => [p, w]));
+  const withTodos = projs.filter(p => arr(p.todos).length);
+  const todoCount = projs.reduce((n,p) => n + arr(p.todos).length + (Number(p.todosMore)||0), 0);
+  const c=document.createElement('details'); c.className='card fold'; c.open=!!S.aiOpen;
+  c.addEventListener('toggle', ()=>{ S.aiOpen=c.open; });
+  let h='<summary aria-label="AI work"><h2>AI work<span class="spacer"></span>'+
+    (asOf?'<span class="chip'+(old?' amber':'')+'">as of '+esc(asOf)+'</span>':'')+
+    '<span class="chip'+(waiting.length?' amber':'')+'">'+(waiting.length? waiting.length+' waiting' : 'none waiting')+'</span></h2></summary>'+
+    '<div class="small muted">What the AI Work Tracker on your Mac knew'+(asOfFull?' on '+esc(asOfFull):'')+', for the projects you chose to share. It cannot be changed here.</div>';
+  if(!projs.length){ c.innerHTML=h+'<div class="empty">No projects are shared from the tracker right now.</div>'; return c; }
+  h+='<div class="small" style="margin:12px 0 2px"><strong>Waiting on you</strong> <span class="chip'+(waiting.length?' amber':'')+'">'+waiting.length+'</span></div>';
+  if(!waiting.length) h+='<div class="empty">No session is waiting for your answer.</div>';
+  for(const [p,w] of waiting)
+    h+='<div class="task"><div class="t"><div>'+esc(w.ask)+'</div><div class="meta"><span class="chip">'+esc(p.name)+'</span>'+
+      '<span class="small muted">'+esc(w.title)+(w.tool?' · '+esc(w.tool):'')+'</span></div></div></div>';
+  h+='<details style="margin-top:12px"><summary class="small" style="cursor:pointer"><strong>Open to-dos</strong> <span class="chip">'+todoCount+'</span></summary>';
+  if(!withTodos.length) h+='<div class="empty">No open to-dos in the shared projects.</div>';
+  for(const p of withTodos){
+    const more=Number(p.todosMore)||0;
+    h+='<div class="small muted" style="margin-top:10px">'+esc(p.name)+'</div>'+
+      arr(p.todos).filter(t => t && typeof t==='object').map(t=>'<div class="task"><div class="t"><div>'+esc(t.text)+'</div>'+
+        (t.from?'<div class="meta"><span class="small muted">left open in '+esc(t.from)+'</span></div>':'')+'</div></div>').join('')+
+      (more?'<div class="small muted" style="padding:6px 0">and '+more+' more in the tracker</div>':'');
+  }
+  h+='</details><details style="margin-top:10px"><summary class="small" style="cursor:pointer"><strong>Shared projects</strong> <span class="chip">'+projs.length+'</span></summary>';
+  for(const p of projs)
+    h+='<div class="task"><div class="t"><div><strong>'+esc(p.name)+'</strong></div>'+(p.stands?'<div class="small" style="margin-top:2px">'+esc(p.stands)+'</div>':'')+
+      '<div class="meta">'+(p.stateLabel?'<span class="chip'+(p.state==='waiting'?' amber':'')+'">'+esc(p.stateLabel)+'</span>':'')+
+      (Number(p.lastAt)>0?'<span class="small muted">last worked '+esc(new Date(Number(p.lastAt)).toLocaleDateString('en-US',{month:'short', day:'numeric'}))+'</span>':'')+'</div></div></div>';
+  c.innerHTML=h+'</details>';
+  return c;
+}
 async function vToday(m){
   const results0 = await Promise.all([
     qf(()=>sb.from('daily_briefs').select('*').order('brief_date',{ascending:false}).limit(1), 'Brief'),
     qf(()=>sb.from('planning_notes').select('*').neq('status','archived').order('created_at',{ascending:false}).limit(5), 'Notes'),
     qf(()=>sb.from('voice_captures').select('*').neq('status','archived').order('created_at',{ascending:false}).limit(3), 'Captures'),
     q(sb.from('tasks').select('id').eq('status','done').gte('completed_at', new Date(Date.now()-6*864e5).toISOString()),'Done count'),
+    // AI work summary. If it cannot be read (no table, no row, any error) the card is simply left out, with no message.
+    sb.from('ai_work_status').select('data').eq('id','current').maybeSingle().then(r=>(r.error||!r.data)?null:r.data.data, ()=>null),
   ]);
-  const briefs=results0[0], pnotes=results0[1], vcaps=results0[2], doneWeek=results0[3].length;
+  const briefs=results0[0], pnotes=results0[1], vcaps=results0[2], doneWeek=results0[3].length, aiWork=results0[4];
   const brief = briefs[0];
   const today = todayStr();
   const stale = brief && brief.brief_date !== today;
@@ -901,6 +946,11 @@ async function vToday(m){
       c5.appendChild(d);
     }
     colB.appendChild(c5);
+  }
+
+  // ---- AI work: read-only, collapsed. A summary that is damaged in some way must never take the rest of Today down with it. ----
+  if(aiWork && typeof aiWork==='object' && Array.isArray(aiWork.projects)){
+    try{ const cA=aiWorkCard(aiWork); cA.style.order=7; colB.appendChild(cA); }catch(e){ console.error('AI work', e); }
   }
 }
 
