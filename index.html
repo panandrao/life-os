@@ -958,8 +958,15 @@ async function vHealth(m){
   for(const l of logs){
     const d=(byDay[l.log_date] ||= {});
     if(l.metric==='workout') d.workout=(d.workout||0)+Number(l.value||0);
-    else if(l.metric==='steps'){ if(l.source==='apple_watch' || d.steps==null) d.steps=Math.round(Number(l.value)); }
+    else if(l.metric==='steps'){ (d._st ||= {})[l.source==='apple_watch'?'w':l.source==='oura'?'o':'s']=Math.round(Number(l.value)); }
     else d[l.metric]=Number(l.value);
+  }
+  // Steps: Watch is primary, but on days it was clearly not worn (under half of what Oura counted) use Oura.
+  // Per day, so the tile, sparkline, averages and table all agree. Falls back Oura -> manual entry when the Watch has no row.
+  for(const d of Object.values(byDay)){
+    const st=d._st; if(!st) continue; delete d._st;
+    const {w,o,s}=st;
+    d.steps = (w!=null && !(o>0 && w<0.5*o)) ? w : (o!=null ? o : (s ?? w));
   }
   const allDays=Object.keys(byDay).sort();
   // Cumulative metrics accrue over the day, so today's value is partial — exclude it from tiles/averages.
